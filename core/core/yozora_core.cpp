@@ -110,18 +110,30 @@ static long long log_time_ms()
     return static_cast<long long>((MonotonicTime::now() - start).milliseconds());
 }
 
+template<size_t capacity>
+static void copy_utf8(char (&out)[capacity], const char* text)
+{
+    size_t length = strnlen(text, capacity);
+    if (length == capacity) {
+        --length;
+        while (length && (text[length] & 0xc0) == 0x80)
+            --length;
+    }
+    std::memmove(out, text, length);
+    out[length] = 0;
+}
+
 void yozora_core_message(yozora_core& core, const char* utf8)
 {
     // an ASCIILiteral with Cyrillic bytes would be read as Latin-1, so fixed messages stay plain UTF-8
-    std::snprintf(core.status, sizeof(core.status), "%s", utf8);
+    copy_utf8(core.status, utf8);
     std::fprintf(stderr, "yozora: [%6lld ms] %s\n", log_time_ms(), core.status);
 }
 
 void yozora_core_message(yozora_core& core, const WTF::String& message)
 {
     auto text = message.left(160).utf8();
-    std::snprintf(core.status, sizeof(core.status), "%s", text.data());
-    std::fprintf(stderr, "yozora: [%6lld ms] %s\n", log_time_ms(), core.status);
+    yozora_core_message(core, text.data() ? text.data() : "");
 }
 
 // style resolution of the first empty document reads the screen, so it must exist before the page
@@ -1319,11 +1331,7 @@ static void publish_selection(yozora_core& core)
     if (changed) {
         core.published_selection = selection;
         auto text = frame->editor().selectedText().utf8();
-        size_t length = std::min<size_t>(text.length(), sizeof(result.text) - 1);
-        while (length && length < text.length() && (text.data()[length] & 0xc0) == 0x80)
-            --length;
-        if (length)
-            std::memcpy(result.text, text.data(), length);
+        copy_utf8(result.text, text.data() ? text.data() : "");
     } else {
         pthread_mutex_lock(&core.lock);
         std::memcpy(result.text, core.shared.selection.text, sizeof(result.text));
