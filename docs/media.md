@@ -83,7 +83,7 @@ what is tested: the parsers, the cutter and the proxy against local servers, wit
 
 ## webrtc
 
-`RTCPeerConnection` runs in the main document over https. the network prompt covers the document. microphone and camera requests go to the app separately. leaving the page closes the connections and stops capture.
+`RTCPeerConnection` runs in the main document over https. the network prompt covers the document. microphone and camera requests go to the app separately. leaving the page closes the connections and stops capture. calls are foreground only. switching to another app stops microphone and camera capture, including audio-only calls.
 
 - up to four peers per document, 32 data channels per peer and 256 KiB per message
 - text and binary messages over SCTP, STUN and TURN over udp
