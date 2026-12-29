@@ -132,6 +132,16 @@ int main(int argc, char** argv)
         assert(std::printf("families=%d faces=%d\n", manager->countFamilies(), faces) > 0);
         return 0;
     }
+    if (argc == 3 && !strcmp(argv[1], "--digits")) {
+        auto manager = createYozoraFontManager(argv[2], error, sizeof(error));
+        assert(manager);
+        auto face = matchYozoraFont(*manager, "serif", { });
+        assert(family_is(face, "Roboto"));
+        SkFont font(face, 16);
+        for (char digit = '0'; digit <= '9'; ++digit)
+            assert(font.measureText(&digit, 1, SkTextEncoding::kUTF8) > 0);
+        return 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "--snapshot")) {
         auto manager = createYozoraFontManager(argv[2], error, sizeof(error));
         assert(manager);

@@ -27,6 +27,12 @@ def main():
         expected = "fonts: families, aliases, clusters, glyph pixels, shared catalog and ownership passed\n"
         assert run([fonts]) == expected
 
+        digits = root / "digits"
+        digits.mkdir()
+        shutil.copyfile(fonts / "2.ttf", digits / "0.ttf")
+        shutil.copyfile(fonts / "0.ttf", digits / "1.ttf")
+        assert run(["--digits", digits]) == ""
+
         snapshot = root / "snapshot"
         shutil.copytree(fonts, snapshot)
         process = subprocess.Popen([binary, "--snapshot", str(snapshot)],

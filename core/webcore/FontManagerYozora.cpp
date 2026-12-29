@@ -189,7 +189,8 @@ sk_sp<SkTypeface> matchYozoraFont(SkFontMgr& manager, const char* family, const 
     if (auto face = exact_family(manager, family, style))
         return face;
     const char* const sans[] = { "Helvetica", "Arial", "Roboto", "Noto Sans", "DejaVu Sans" };
-    const char* const serif[] = { "Times New Roman", "Times", "Noto Serif", "DejaVu Serif", "Amiri" };
+    // skia otherwise picks the first family, whose emoji keycap digits have zero width
+    const char* const serif[] = { "Times New Roman", "Times", "Noto Serif", "DejaVu Serif", "Amiri", "Roboto", "Noto Sans" };
     const char* const mono[] = { "Courier New", "Courier", "Menlo", "Roboto Mono", "Noto Sans Mono", "DejaVu Sans Mono" };
     std::span<const char* const> candidates;
     if (!strcasecmp(family, "sans-serif") || !strcasecmp(family, "system-ui") || !strcasecmp(family, "ui-sans-serif")
