@@ -45,15 +45,7 @@ static BOOL YZBundleWritable(void) {
     static BOOL writable;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSString *bundle = [[NSBundle mainBundle] bundlePath];
-        if (access([bundle fileSystemRepresentation], W_OK) != 0 || access([YZBundlePlistPath() fileSystemRepresentation], W_OK) != 0)
-            return;
-        NSString *probe = [bundle stringByAppendingPathComponent:@".yozora-write-probe"];
-        int fd = open([probe fileSystemRepresentation], O_WRONLY | O_CREAT | O_EXCL, 0644);
-        if (fd < 0)
-            return;
-        close(fd);
-        writable = unlink([probe fileSystemRepresentation]) == 0;
+        writable = yozora_icon_bundle_writable([YZBundlePlistPath() fileSystemRepresentation]);
     });
     return writable;
 }

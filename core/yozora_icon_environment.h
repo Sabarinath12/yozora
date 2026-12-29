@@ -7,6 +7,8 @@
 extern "C" {
 #endif
 
+int yozora_icon_bundle_writable(const char *plist);
+
 /* the environment uicache runs with: the one of the app, with the home of the app's sandbox replaced by the one of
    mobile. the uicache of ios 7 and later reads HOME to find the installation cache, and in the sandbox of the app
    it finds none. source is a null terminated list, out gets pointers into it and into string literals, and a null
