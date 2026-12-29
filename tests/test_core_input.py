@@ -63,6 +63,14 @@ def main():
     assert title == "down up", title
     _, title, _ = render(binary, port, "tap:50,380")
     assert title == "up click", title
+    _, title, _ = render(binary, port, "tap:50,75;type:old;all;paste:привет 123")
+    assert title == "v:привет 123", title
+    _, title, _ = render(binary, port, "tap:50,125;paste:one\\ntwo")
+    assert title == "t:one|two", title
+    _, title, log = render(binary, port, "paste:ignored")
+    assert title == "start" and "nothing accepts text" in log, log
+    _, _, log = render(binary, port, "tap:50,125;paste:" + "я" * 1500 + ";all;copy")
+    assert "copied 3000 bytes" in log, log
     # a text field asks for the keyboard and gets typed text and backspace
     kinds, title, _ = render(binary, port, "tap:50,75;type:hi there;delete;delete")
     assert kinds == [1, 1, 1, 1] and title == "v:hi the", (kinds, title)

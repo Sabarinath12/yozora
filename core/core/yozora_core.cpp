@@ -26,6 +26,7 @@
 #include "FocusController.h"
 #include "FrameSelection.h"
 #include "HTMLFormControlElement.h"
+#include "HTMLNames.h"
 #include "NodeInlines.h"
 #include "HTMLInputElement.h"
 #include "HTMLTextAreaElement.h"
@@ -1284,11 +1285,11 @@ static void apply_inner_scrolls(yozora_core& core, LocalFrameView& view)
 // the selection the interface shows handles and a menu for: text and the places of its two ends, read again only when it changed
 static void publish_selection(yozora_core& core)
 {
-    RefPtr frame = core.page->localMainFrame();
+    RefPtr frame = core.page->focusController().focusedOrMainFrame();
+    RefPtr root = core.page->localMainFrame();
+    RefPtr rootView = root ? root->view() : nullptr;
     RefPtr view = frame ? frame->view() : nullptr;
-    if (!view)
-        return;
-    auto selection = frame->selection().selection();
+    auto selection = view && rootView ? frame->selection().selection() : VisibleSelection { };
     if (!selection.isRange() || selection.isInPasswordField()) {
         if (!core.published_selection)
             return;
@@ -1300,10 +1301,14 @@ static void publish_selection(yozora_core& core)
     }
     yozora_selection result { };
     result.active = 1;
-    result.scroll_y = view->scrollPosition().y();
+    result.scroll_y = rootView->scrollPosition().y();
     // the caret of an end is taken inside its text, a block end that has no line gives an empty rectangle
     auto start = selection.visibleStart().absoluteCaretBounds();
     auto end = selection.visibleEnd().absoluteCaretBounds();
+    if (frame != root) {
+        start = rootView->rootViewToContents(view->contentsToRootView(start));
+        end = rootView->rootViewToContents(view->contentsToRootView(end));
+    }
     result.start_x = start.x();
     result.start_y = start.y();
     result.start_height = start.height();
@@ -1314,7 +1319,11 @@ static void publish_selection(yozora_core& core)
     if (changed) {
         core.published_selection = selection;
         auto text = frame->editor().selectedText().utf8();
-        std::snprintf(result.text, sizeof(result.text), "%s", text.data() ? text.data() : "");
+        size_t length = std::min<size_t>(text.length(), sizeof(result.text) - 1);
+        while (length && length < text.length() && (text.data()[length] & 0xc0) == 0x80)
+            --length;
+        if (length)
+            std::memcpy(result.text, text.data(), length);
     } else {
         pthread_mutex_lock(&core.lock);
         std::memcpy(result.text, core.shared.selection.text, sizeof(result.text));
@@ -1382,7 +1391,7 @@ static bool tick_core(yozora_core& core)
     return changed;
 }
 
-static yozora_input_kind compute_input_kind(yozora_core& core);
+static yozora_input_kind compute_input_kind(yozora_core& core, uint64_t* node = nullptr);
 
 // the numbers the interface reads, copied once per pass of the core thread
 static void publish_state(yozora_core& core)
@@ -1391,7 +1400,8 @@ static void publish_state(yozora_core& core)
     int scroll = view ? view->scrollPosition().y() : 0;
     int minimum = view ? view->minimumScrollPosition().y() : 0;
     int maximum = view ? view->maximumScrollPosition().y() : 0;
-    auto kind = compute_input_kind(core);
+    uint64_t inputNode = 0;
+    auto kind = compute_input_kind(core, &inputNode);
     auto stats = core.stats;
     core.raster->statistics(stats);
     if (view)
@@ -1419,6 +1429,7 @@ static void publish_state(yozora_core& core)
     shared.title = core.title.data() ? core.title.data() : "";
     shared.status = core.status;
     shared.input_kind = kind;
+    shared.input_node = kind == YOZORA_INPUT_NONE ? 0 : inputNode;
     shared.stats = stats;
     // a scroll the interface asked for and the core has not applied yet stays as it is
     if (!shared.scroll_pending)
@@ -1931,6 +1942,13 @@ static bool select_between(yozora_core& core, int from_x, int from_document_y, i
     if (control && (text_control_at(from.deepEquivalent().anchorNode()) != control
         || text_control_at(to.deepEquivalent().anchorNode()) != control))
         return false;
+    RefPtr firstNode = from.deepEquivalent().anchorNode();
+    RefPtr lastNode = to.deepEquivalent().anchorNode();
+    if (!firstNode || !lastNode || &firstNode->document() != &lastNode->document())
+        return false;
+    RefPtr target = firstNode->document().frame();
+    if (!target || target->page() != core.page.get())
+        return false;
     VisibleSelection selection(from, to);
     selection.expandUsingGranularity(TextGranularity::WordGranularity);
     if (!selection.isRange() || selection.isInPasswordField())
@@ -1941,7 +1959,11 @@ static bool select_between(yozora_core& core, int from_x, int from_document_y, i
     auto options = FrameSelection::defaultSetSelectionOptions(UserTriggered::Yes);
     if (control)
         options.add(FrameSelection::SetSelectionOption::FireSelectEvent);
-    frame->selection().setSelection(selection, options);
+    // hit testing can descend into an iframe, whose selection belongs to its own editor
+    core.page->focusController().setFocusedFrame(target.get());
+    if (target->document() != &firstNode->document())
+        return false;
+    target->selection().setSelection(selection, options);
     core.rendering = true;
     return true;
 }
@@ -2008,10 +2030,14 @@ extern "C" void yozora_core_long_press(yozora_core* core, int x, int y)
                 core->press_passes_through = !select_between(*core, x, document_y, x, document_y);
                 return;
             }
-            for (RefPtr ancestor = onText ? node->parentOrShadowHostElement() : nullptr; ancestor; ancestor = ancestor->parentOrShadowHostElement()) {
-                if (is<HTMLFormControlElement>(*ancestor)) {
-                    onText = false;
-                    break;
+            // a caption inside a custom button is part of the control
+            for (RefPtr ancestor = node; ancestor; ancestor = ancestor->parentOrShadowHostElement()) {
+                RefPtr element = dynamicDowncast<Element>(ancestor.get());
+                if (is<HTMLFormControlElement>(*ancestor)
+                    || (element && equalLettersIgnoringASCIICase(element->getAttribute(HTMLNames::roleAttr), "button"_s))) {
+                    core->press_on_target = true;
+                    core->press_passes_through = true;
+                    return;
                 }
             }
             core->press_passes_through = !onText || !select_between(*core, x, document_y, x, document_y);
@@ -2079,7 +2105,7 @@ extern "C" void yozora_core_select_all(yozora_core* core)
     if (!core)
         return;
     YozoraCoreThread::post([core] {
-        if (RefPtr frame = core->page->localMainFrame()) {
+        if (RefPtr frame = core->page->focusController().focusedOrMainFrame()) {
             frame->selection().selectAll();
             core->rendering = true;
         }
@@ -2143,12 +2169,26 @@ extern "C" void yozora_core_auth_respond(yozora_core* core, unsigned id, const c
     });
 }
 
+extern "C" void yozora_core_copy_selection(yozora_core* core)
+{
+    if (!core)
+        return;
+    YozoraCoreThread::post([core] {
+        RefPtr frame = core->page->focusController().focusedOrMainFrame();
+        if (!frame)
+            return;
+        auto selection = frame->selection().selection();
+        if (selection.isRange() && !selection.isInPasswordField())
+            frame->editor().copy(Editor::FromMenuOrKeyBinding::Yes);
+    });
+}
+
 extern "C" void yozora_core_select_clear(yozora_core* core)
 {
     if (!core)
         return;
     YozoraCoreThread::post([core] {
-        if (RefPtr frame = core->page->localMainFrame()) {
+        if (RefPtr frame = core->page->focusController().focusedOrMainFrame()) {
             frame->selection().clear();
             core->rendering = true;
         }
@@ -2286,13 +2326,15 @@ extern "C" int yozora_core_touch_claimed(yozora_core* core)
 }
 
 // the caret of a field is placed by a timer after focus, so the focused element is what tells whether the keyboard is wanted
-static yozora_input_kind compute_input_kind(yozora_core& core)
+static yozora_input_kind compute_input_kind(yozora_core& core, uint64_t* node)
 {
     RefPtr frame = core.page->focusController().focusedOrMainFrame();
     RefPtr document = frame ? frame->document() : nullptr;
     RefPtr element = document ? document->focusedElement() : nullptr;
     if (!element)
         return YOZORA_INPUT_NONE;
+    if (node)
+        *node = element->nodeIdentifier().toUInt64();
     if (RefPtr input = dynamicDowncast<HTMLInputElement>(element.get())) {
         if (!input->isTextField() || input->isReadOnly() || input->isDisabledFormControl())
             return YOZORA_INPUT_NONE;
@@ -2361,8 +2403,30 @@ extern "C" int yozora_core_insert_text(yozora_core* core, const char* text)
         if (compute_input_kind(*core) == YOZORA_INPUT_NONE)
             return;
         RefPtr frame = core->page->focusController().focusedOrMainFrame();
-        for (auto character : StringView(String::fromUTF8(copy.c_str())).codePoints())
+        auto value = String::fromUTF8(copy.c_str());
+        for (auto character : StringView(value).codePoints())
             type_character(*frame, character);
+        core->rendering = true;
+    });
+    return 1;
+}
+
+extern "C" int yozora_core_paste_text(yozora_core* core, const char* text)
+{
+    if (!core || !text || !*text)
+        return 0;
+    pthread_mutex_lock(&core->lock);
+    auto target = core->shared.input_node;
+    pthread_mutex_unlock(&core->lock);
+    if (!target)
+        return 0;
+    YozoraCoreThread::post([core, target, copy = std::string(text)] {
+        // a focus change while the paste waits must not give the clipboard to another field
+        uint64_t current = 0;
+        if (compute_input_kind(*core, &current) == YOZORA_INPUT_NONE || current != target)
+            return;
+        RefPtr frame = core->page->focusController().focusedOrMainFrame();
+        frame->editor().pasteAsPlainText(String::fromUTF8(copy.c_str()), false);
         core->rendering = true;
     });
     return 1;

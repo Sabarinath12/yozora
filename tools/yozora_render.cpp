@@ -165,6 +165,9 @@ int main(int argc, char** argv)
 {
     auto process_started = std::chrono::steady_clock::now();
     YozoraCrash::install();
+    yozora_set_clipboard_writer([](const char*, size_t length) {
+        std::fprintf(stderr, "yozora-render: copied %zu bytes\n", length);
+    });
     if (argc != 5 && argc != 7) {
         std::fputs("usage: yozora-render FONT_DIRECTORY CA_BUNDLE URL OUTPUT.png [WIDTH HEIGHT]\n", stderr);
         return 2;
@@ -514,11 +517,16 @@ int main(int argc, char** argv)
                         frame = next;
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 }
-            } else if (action.compare(0, 5, "type:") == 0) {
-                std::string text = action.substr(5);
+            } else if (action == "copy") {
+                yozora_core_copy_selection(core);
+            } else if (action == "all") {
+                yozora_core_select_all(core);
+            } else if (action.starts_with("type:") || action.starts_with("paste:")) {
+                bool paste = action.starts_with("paste:");
+                std::string text = action.substr(paste ? 6 : 5);
                 for (size_t at = text.find("\\n"); at != std::string::npos; at = text.find("\\n"))
                     text.replace(at, 2, "\n");
-                if (!yozora_core_insert_text(core, text.c_str()))
+                if (!(paste ? yozora_core_paste_text(core, text.c_str()) : yozora_core_insert_text(core, text.c_str())))
                     std::fputs("yozora-render: nothing accepts text\n", stderr);
             } else if (action.compare(0, 6, "media:") == 0) {
                 unsigned id = 0;

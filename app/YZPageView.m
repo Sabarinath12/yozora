@@ -671,11 +671,9 @@ typedef struct {
 }
 
 - (void)tap:(UITapGestureRecognizer *)gesture {
-    // a tap takes the selection away, it does not follow a link under it
-    if (_selectionActive) {
+    _selectionMenuWanted = NO;
+    if (_selectionActive)
         [self clearSelection];
-        return;
-    }
     [_delegate pageView:self tappedAtPoint:[self viewportPointForScreenPoint:[gesture locationInView:self]]];
     _tapTime = CACurrentMediaTime();
     [self updateInput];
@@ -778,7 +776,11 @@ typedef struct {
 }
 
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
-    if (action == @selector(copy:) || action == @selector(selectAll:) || action == @selector(shareSelection:))
+    if (action == @selector(paste:))
+        return _core && [self isFirstResponder] && _inputKind != YOZORA_INPUT_NONE;
+    if (action == @selector(selectAll:))
+        return _selectionActive || ([self isFirstResponder] && _inputKind != YOZORA_INPUT_NONE && _inputKind != YOZORA_INPUT_PASSWORD);
+    if (action == @selector(copy:) || action == @selector(shareSelection:))
         return _selectionActive;
     return [super canPerformAction:action withSender:sender];
 }
@@ -787,9 +789,20 @@ typedef struct {
 - (void)selectAll:(id)sender { (void)sender; [self selectEverything]; }
 - (void)shareSelection:(id)sender { (void)sender; [self shareSelection]; }
 
+- (void)paste:(id)sender {
+    if (![self canPerformAction:@selector(paste:) withSender:sender])
+        return;
+    NSString *text = [UIPasteboard generalPasteboard].string;
+    if (![text length])
+        return;
+    [self unmarkText];
+    if (yozora_core_paste_text(_core, [text UTF8String]))
+        [self hideSelection];
+}
+
 - (void)copySelection {
-    if (_selectionText[0])
-        [UIPasteboard generalPasteboard].string = [NSString stringWithUTF8String:_selectionText];
+    if (_selectionActive && _core)
+        yozora_core_copy_selection(_core);
     [self clearSelection];
 }
 
@@ -818,7 +831,16 @@ typedef struct {
         return;
     }
     if (!_core || !yozora_core_selection(_core, &selection)) {
-        if (_selectionActive)
+        // an empty field has a caret but no range for the selection handles
+        if (_selectionMenuWanted && [self isFirstResponder] && _inputKind != YOZORA_INPUT_NONE
+            && CACurrentMediaTime() - _tapTime < 1.0 && ![self active]) {
+            [self hideSelection];
+            CGPoint point = [self screenPointForViewportPoint:_selectionAnchor];
+            UIMenuController *menu = [UIMenuController sharedMenuController];
+            menu.menuItems = nil;
+            [menu setTargetRect:CGRectMake(point.x, point.y, 1, 1) inView:self];
+            [menu setMenuVisible:YES animated:YES];
+        } else if (_selectionActive)
             [self hideSelection];
         return;
     }

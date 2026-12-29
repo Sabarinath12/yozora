@@ -174,6 +174,8 @@ typedef enum {
 yozora_input_kind yozora_core_input_kind(yozora_core *core);
 /* typed text as utf-8, a line feed is the return key. returns 0 when nothing is focused for editing */
 int yozora_core_insert_text(yozora_core *core, const char *text);
+/* plain text paste replaces the selection without sending return keys */
+int yozora_core_paste_text(yozora_core *core, const char *text);
 int yozora_core_delete_backward(yozora_core *core);
 /* the text an input method is composing, utf-8 (the kana of Japanese before they are converted): the page shows it underlined in
    the field, `caret_start` and `caret_end` are utf-16 units inside it. an empty text ends the composition with nothing in the field.
@@ -539,6 +541,7 @@ void yozora_core_select_word(yozora_core *core, int x, int y);
 /* selects from one point to another, both at their words. the interface moves the end that the user drags and keeps the other */
 void yozora_core_select_range(yozora_core *core, int from_x, int from_y, int to_x, int to_y);
 void yozora_core_select_all(yozora_core *core);
+void yozora_core_copy_selection(yozora_core *core);
 void yozora_core_select_clear(yozora_core *core);
 /* the selection as of the last pass of the core thread, 0 when nothing is selected */
 int yozora_core_selection(yozora_core *core, yozora_selection *out);

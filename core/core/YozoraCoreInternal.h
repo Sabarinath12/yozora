@@ -136,6 +136,7 @@ struct yozora_core {
         std::string title;
         std::string status;
         yozora_input_kind input_kind { YOZORA_INPUT_NONE };
+        uint64_t input_node { 0 };
         yozora_core_stats stats { };
         std::deque<yozora_record> visits;
         // what media elements asked of the player, bounded so a script that calls play() in a loop cannot grow it

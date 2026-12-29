@@ -30,6 +30,19 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, "text/html", b"""<title>waiting</title><script>
 fetch('/session', {method:'POST', body:'ticket'}).then(r => r.text()).then(t => document.title = t);
 </script>""")
+        elif self.path == "/form":
+            self.reply(200, "text/html", b"""<!doctype html><title>waiting</title>
+<input id=user style="position:absolute;left:10px;top:10px;height:40px">
+<input id=pw type=password style="position:absolute;left:10px;top:70px;height:40px">
+<div role=button style="position:absolute;left:10px;top:140px;font:24px sans-serif"><span>sign in</span></div>
+<script>
+const values = {};
+document.addEventListener('input', e => values[e.target.id] = e.target.value);
+document.querySelector('[role=button]').onclick = () => {
+    if (values.user === 'tester' && values.pw === 'example')
+        fetch('/form-session', {method:'POST', body:'ticket'}).then(r => r.text()).then(t => document.title = t);
+};
+</script>""")
         elif self.path == "/account":
             self.reply(200, "text/plain", b"signed in" if "sid=ok" in self.headers.get("Cookie", "") else b"missing cookie")
         elif self.path == "/challenge":
@@ -56,10 +69,12 @@ fetch('/session', {method:'POST', body:'ticket'}).then(r => r.text()).then(t => 
         self.wfile.write(body)
 
 
-def run(binary, url, answers):
+def run(binary, url, answers, actions=""):
+    env = dict(os.environ, YOZORA_RENDER_SCALE="2", YOZORA_RENDER_AUTH=answers, YOZORA_RENDER_SETTLE_MS="600")
+    if actions:
+        env["YOZORA_RENDER_ACTIONS"] = actions
     result = subprocess.run([binary, str(ROOT / "app/fonts"), str(ROOT / "app/ca-bundle.crt"), url, "/dev/null", "320", "480"],
-                            capture_output=True, text=True, timeout=120,
-                            env=dict(os.environ, YOZORA_RENDER_SCALE="2", YOZORA_RENDER_AUTH=answers, YOZORA_RENDER_SETTLE_MS="600"))
+                            capture_output=True, text=True, timeout=120, env=env)
     questions = re.findall(r"auth question host (\S+) port (\d+) realm (.*?) scheme (\S+) secure (\d) failures (\d+) answer (\S+)", result.stderr)
     titles = re.findall(r"yozora-render: title (.*)", result.stderr)
     return questions, titles[-1] if titles else "", result.stderr
@@ -91,6 +106,10 @@ def main():
     questions, title, log = run(binary, base + "/login", "")
     assert not questions and title == "signed in", log
     assert [r for r in requests if r[0] == "/session"] == [("/session", b"ticket")], requests
+    actions = "tap:40,30;type:tester;tap:40,90;paste:example;hold:35,150;wait:600"
+    questions, title, log = run(binary, base + "/form", "", actions)
+    assert not questions and title == "signed in", log
+    assert [r for r in requests if r[0] == "/form-session"] == [("/form-session", b"ticket")], requests
     questions, title, log = run(binary, base + "/challenge", "")
     assert title == "challenge" and requests.count(("/challenge", None)) == 1, (requests, log)
     server.shutdown()
