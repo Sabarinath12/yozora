@@ -165,7 +165,7 @@ int main(int argc, char **argv)
             output << "yozora\n";
             output.close();
         }
-        require(std::filesystem::file_size(file) == 6, "filesystem write failed");
+        require(std::filesystem::file_size(file) == sizeof("yozora\n") - 1, "filesystem write failed");
         require(std::filesystem::last_write_time(file) <= std::filesystem::file_time_type::clock::now(), "filesystem clock failed");
         std::ifstream input(file);
         std::string text;

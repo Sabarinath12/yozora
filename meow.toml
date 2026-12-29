@@ -3305,7 +3305,7 @@ bootstrap = true
 
 [step.text-deps]
 run = [["bash", "scripts/build_text_deps.sh", "ios"]]
-needs = ["core-deps"]
+needs = ["web-deps"]
 env = { YOZORA_TC = "${TC}", YOZORA_SDK_V7 = "${SDK_V7}", YOZORA_SDK_V64 = "${SDK_V64}", YOZORA_CRT_V7 = "${CRT_V7}" }
 outputs = ["build/core/deps/armv7/text/lib/libharfbuzz.a", "build/core/deps/arm64/text/lib/libharfbuzz.a"]
 bootstrap = true

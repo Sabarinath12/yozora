@@ -43,6 +43,7 @@ bash "${yozora_root}/scripts/check_text_woff2.sh" "${yozora_text}"
 if [[ ! -d "${yozora_source}" && -z "${YOZORA_WEBKIT_SRC:-}" ]]; then
     python3 -B "${yozora_root}/scripts/fetch_core.py"
 fi
+python3 -B "${yozora_root}/scripts/fetch_darwin_sources.py"
 python3 -B "${yozora_root}/scripts/fetch_network_sources.py"
 python3 -B "${yozora_root}/scripts/apply_core_patches.py" "${yozora_source}" webkit-ios
 python3 -B "${yozora_root}/scripts/apply_core_patches.py" "${yozora_source}" webkit-yozora
