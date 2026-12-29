@@ -1,5 +1,7 @@
+import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -31,6 +33,16 @@ def successors(groups, path, state):
 
 
 def apply_verified(source, metadata, patch, groups=None):
+    # both slices patch the same tree, a second patch process can reverse the first
+    directory = os.open(source, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        apply_locked(source, metadata, patch, groups)
+    finally:
+        os.close(directory)
+
+
+def apply_locked(source, metadata, patch, groups):
     pending = []
     for item in metadata:
         path = source / item["path"]
@@ -48,7 +60,7 @@ def apply_verified(source, metadata, patch, groups=None):
         return
     if len(pending) != len(metadata):
         raise RuntimeError(f"partially applied {patch.name} patch, inspect the source tree")
-    command = ["patch", "--batch", "--fuzz=0", "--no-backup-if-mismatch", "-p1", "-d", str(source), "-i", str(patch)]
+    command = ["patch", "--batch", "--forward", "--fuzz=0", "--no-backup-if-mismatch", "-p1", "-d", str(source), "-i", str(patch)]
     subprocess.run([*command, "--dry-run"], check=True)
     subprocess.run(command, check=True)
     for item in metadata:

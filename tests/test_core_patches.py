@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -36,7 +37,10 @@ def main():
             changes.append(f"--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-old\n+new\n")
         patch = root / "fixture.patch"
         patch.write_text("".join(changes))
-        patches.apply_verified(source, metadata, patch)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(patches.apply_verified, source, metadata, patch) for _ in range(2)]
+            for job in jobs:
+                job.result()
         assert all((source / name).read_text() == "new\n" for name in ("one.c", "two.c"))
         patches.apply_verified(source, metadata, patch)
         (source / "one.c").write_text("old\n")
