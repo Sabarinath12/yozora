@@ -4,6 +4,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import "YZTheme.h"
 #import "YZStrings.h"
+#import "YZSettings.h"
 #import <QuartzCore/QuartzCore.h>
 #include "yozora_zoom.h"
 
@@ -538,14 +539,10 @@ typedef struct {
 }
 
 - (float)rasterFactor {
-    static float memoryLimit;
-    if (memoryLimit < 1.0f) {
-        // 512 mb devices have room for the screen scale but not twice as many pixels per side
-        yozora_device device;
+    static yozora_device device;
+    if (!device.memory_mb)
         yozora_device_info(&device);
-        memoryLimit = device.memory_mb >= 900 ? 2.0f : 1.0f;
-    }
-    return yozora_view_zoom_raster_factor(_zoom.scale, MIN(memoryLimit, 4.0f / self.contentScaleFactor));
+    return yozora_page_raster_factor(_zoom.scale, self.contentScaleFactor, device.memory_mb, [YZSettings hdPages]);
 }
 
 - (void)didMoveToWindow {

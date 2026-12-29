@@ -162,3 +162,15 @@ float yozora_view_zoom_raster_factor(float scale, float max_factor)
         max_factor = 1.0f;
     return factor > max_factor ? max_factor : factor;
 }
+
+float yozora_page_raster_factor(float zoom, float screen_scale, int memory_mb, int hd)
+{
+    float limit = memory_mb >= 900 ? 2.0f : 1.0f;
+    if (hd) {
+        /* a 1x screen at 2x costs as much as a retina screen at native scale */
+        if (screen_scale == 1.0f)
+            limit = 2.0f;
+        zoom = fmaxf(zoom, screen_scale == 1.0f ? 2.0f : 1.5f);
+    }
+    return yozora_view_zoom_raster_factor(zoom, fminf(limit, 4.0f / screen_scale));
+}

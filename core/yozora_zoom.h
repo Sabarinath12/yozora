@@ -70,6 +70,7 @@ void yozora_view_zoom_to_screen(const yozora_view_zoom *zoom, float x, float y, 
 /* the factor tiles are painted at on top of the screen scale: the zoom in steps of a half so a pinch does not
    repaint every frame, never below 1, never above max_factor */
 float yozora_view_zoom_raster_factor(float scale, float max_factor);
+float yozora_page_raster_factor(float zoom, float screen_scale, int memory_mb, int hd);
 
 #ifdef __cplusplus
 }

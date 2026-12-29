@@ -3437,6 +3437,7 @@ static size_t YZSnapshotBudget(void) {
 - (void)settingsControllerDidChange:(YZSettingsController *)controller {
     (void)controller;
     [YZCrash note:@"settings: applying"];
+    [_pageView notifyRasterFactor];
     [self applyTheme];
     [YZCrash note:@"settings: theme applied"];
     [self applyDeveloperSettings];

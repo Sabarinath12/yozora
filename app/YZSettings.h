@@ -81,6 +81,8 @@ enum { YZHomePartLogo, YZHomePartName, YZHomePartSearch, YZHomePartRecent };
 + (NSString *)searchEngineLogoName:(yozora_search_engine)engine;
 + (BOOL)blockTrackers;
 + (void)setBlockTrackers:(BOOL)enabled;
++ (BOOL)hdPages;
++ (void)setHDPages:(BOOL)enabled;
 /* tiles of the page are drawn at one pixel for each point, which is faster and softer */
 + (BOOL)economyRaster;
 + (void)setEconomyRaster:(BOOL)enabled;

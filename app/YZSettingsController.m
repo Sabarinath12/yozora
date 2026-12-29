@@ -65,6 +65,7 @@ typedef enum {
     YZRowClearHistory,
     YZRowClearSiteData,
     YZRowJavascript,
+    YZRowHD,
     YZRowEconomy,
     YZRowEconomyMobile,
     YZRowReduceMotion,
@@ -1356,7 +1357,7 @@ static NSArray *YZSiteHeaders;
         [self generalSection:row],
         [NSArray arrayWithObjects:YZT(@"Приватность и безопасность"), row(YZRowBlockTrackers), row(YZRowAdblockRules), row(YZRowPasswords), row(YZRowSitePermissions), row(YZRowDns), row(YZRowUserAgent), row(YZRowUserscripts), row(YZRowCertificates), row(YZRowBlockThirdPartyCookies),
          row(YZRowSaveHistory), row(YZRowClearHistory), row(YZRowClearSiteData), nil],
-        [NSArray arrayWithObjects:YZT(@"Страницы"), row(YZRowJavascript), row(YZRowEconomy), row(YZRowEconomyMobile), row(YZRowReduceMotion), row(YZRowWebFonts), nil],
+        [NSArray arrayWithObjects:YZT(@"Страницы"), row(YZRowJavascript), row(YZRowHD), row(YZRowEconomy), row(YZRowEconomyMobile), row(YZRowReduceMotion), row(YZRowWebFonts), nil],
         developer,
         [NSArray arrayWithObjects:YZT(@"О программе"), row(YZRowUpdate), row(YZRowAbout), nil],
         nil];
@@ -1704,6 +1705,7 @@ static NSArray *YZEngineLogos(void) {
     case YZRowClearHistory: return YZT(@"Очистить историю");
     case YZRowClearSiteData: return YZT(@"Очистить данные сайтов");
     case YZRowJavascript: return @"JavaScript";
+    case YZRowHD: return YZT(@"HD-отрисовка");
     case YZRowEconomy: return YZT(@"Экономная отрисовка");
     case YZRowEconomyMobile: return YZT(@"Только на мобильной сети");
     case YZRowReduceMotion: return YZT(@"Меньше анимаций");
@@ -1751,6 +1753,7 @@ static NSArray *YZEngineLogos(void) {
         NSUInteger count = [[YZCertificates entries] count];
         return count ? [NSString stringWithFormat:YZT(@"Свои корневые сертификаты: %lu"), (unsigned long)count] : YZT(@"Свои корневые сертификаты для сайтов и сетей");
     }
+    case YZRowHD: return YZT(@"Более чёткие страницы вне экономного режима");
     case YZRowEconomy: return YZT(@"Страницы рисуются быстрее и мягче");
     case YZRowEconomyMobile: return YZT(@"На Wi-Fi страницы рисуются как обычно");
     case YZRowReduceMotion: return YZT(@"Сайты анимируют меньше и реже");
@@ -1794,6 +1797,7 @@ static NSArray *YZEngineLogos(void) {
     case YZRowClearHistory: return YZIconDelete;
     case YZRowClearSiteData: return YZIconSweep;
     case YZRowJavascript: return YZIconCode;
+    case YZRowHD: return YZIconSpeed;
     case YZRowEconomy: return YZIconSpeed;
     case YZRowEconomyMobile: return YZIconSpeed;
     case YZRowMascotGlow: return YZIconBrush;
@@ -1816,7 +1820,7 @@ static NSArray *YZEngineLogos(void) {
 
 - (BOOL)isSwitch:(YZRow)kind {
     return kind == YZRowBlockTrackers || kind == YZRowBlockThirdPartyCookies || kind == YZRowSaveHistory
-        || kind == YZRowJavascript || kind == YZRowEconomy || kind == YZRowEconomyMobile || kind == YZRowMascotGlow || kind == YZRowReduceMotion || kind == YZRowWebFonts
+        || kind == YZRowJavascript || kind == YZRowHD || kind == YZRowEconomy || kind == YZRowEconomyMobile || kind == YZRowMascotGlow || kind == YZRowReduceMotion || kind == YZRowWebFonts
         || kind == YZRowDebug || kind == YZRowLogging || kind == YZRowZombies || kind == YZRowUnlockDesigns || kind == YZRowJit || kind == YZRowMetal;
 }
 
@@ -1826,6 +1830,7 @@ static NSArray *YZEngineLogos(void) {
     case YZRowBlockThirdPartyCookies: return [YZSettings blockThirdPartyCookies];
     case YZRowSaveHistory: return [YZSettings saveHistory];
     case YZRowJavascript: return [YZSettings javascript];
+    case YZRowHD: return [YZSettings hdPages];
     case YZRowEconomy: return [YZSettings economyRaster];
     case YZRowEconomyMobile: return [YZSettings economyOnlyOnMobile];
     case YZRowMascotGlow: return [YZSettings mascotGlow];
@@ -1848,6 +1853,10 @@ static NSArray *YZEngineLogos(void) {
     case YZRowBlockThirdPartyCookies: [YZSettings setBlockThirdPartyCookies:on]; break;
     case YZRowSaveHistory: [YZSettings setSaveHistory:on]; break;
     case YZRowJavascript: [YZSettings setJavascript:on]; break;
+    case YZRowHD:
+        [YZSettings setHDPages:on];
+        [_settingsDelegate settingsControllerDidChange:self];
+        break;
     case YZRowEconomy: [YZSettings setEconomyRaster:on]; break;
     case YZRowEconomyMobile: [YZSettings setEconomyOnlyOnMobile:on]; break;
     case YZRowMascotGlow:

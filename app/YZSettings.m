@@ -21,6 +21,7 @@ static BOOL YZUserAgentChanged;
 static NSString *const YZDesktopSiteKey = @"YZDesktopSite";
 static BOOL YZDesktopSiteChanged;
 static NSString *const YZBlockTrackersKey = @"YZBlockTrackers";
+static NSString *const YZHDPagesKey = @"YZHDPages";
 static NSString *const YZEconomyRasterKey = @"YZEconomyRaster";
 static NSString *const YZEconomyOnlyOnMobileKey = @"YZEconomyOnlyOnMobile";
 static NSString *const YZSaveHistoryKey = @"YZSaveHistory";
@@ -241,6 +242,8 @@ static NSInteger YZDesignCurrent = -1;
 + (BOOL)blockTrackers { return [self boolForKey:YZBlockTrackersKey defaultValue:YES]; }
 + (void)setBlockTrackers:(BOOL)enabled { [self storeBool:enabled forKey:YZBlockTrackersKey]; }
 
++ (BOOL)hdPages { return [self boolForKey:YZHDPagesKey defaultValue:NO]; }
++ (void)setHDPages:(BOOL)enabled { [self storeBool:enabled forKey:YZHDPagesKey]; }
 + (BOOL)economyRaster { return [self boolForKey:YZEconomyRasterKey defaultValue:NO]; }
 + (void)setEconomyRaster:(BOOL)enabled { [self storeBool:enabled forKey:YZEconomyRasterKey]; }
 + (BOOL)economyOnlyOnMobile { return [self boolForKey:YZEconomyOnlyOnMobileKey defaultValue:NO]; }

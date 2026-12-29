@@ -123,6 +123,12 @@ int main(void)
     CHECK(near(rest_x, 5) && near(rest_y, 5));
 
     /* tiles are painted again in steps of a half, up to the limit of the device */
+    CHECK(near(yozora_page_raster_factor(1, 1, 512, 0), 1));
+    CHECK(near(yozora_page_raster_factor(1, 1, 512, 1), 2));
+    CHECK(near(yozora_page_raster_factor(1, 2, 512, 1), 1));
+    CHECK(near(yozora_page_raster_factor(1, 2, 1024, 1), 1.5f));
+    CHECK(near(yozora_page_raster_factor(2, 2, 1024, 1), 2));
+    CHECK(near(yozora_page_raster_factor(1, 3, 2048, 1), 4.0f / 3));
     CHECK(near(yozora_view_zoom_raster_factor(1.0f, 2.0f), 1.0f));
     CHECK(near(yozora_view_zoom_raster_factor(1.01f, 2.0f), 1.5f));
     CHECK(near(yozora_view_zoom_raster_factor(1.5f, 2.0f), 1.5f));

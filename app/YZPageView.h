@@ -65,6 +65,7 @@
 - (void)clearFrame;
 /* the factor the core paints tiles at on top of the screen scale, so an enlarged page is not a blurred one */
 @property(nonatomic, readonly) float rasterFactor;
+- (void)notifyRasterFactor;
 /* takes the enlargement away, a new page starts at scale 1 */
 - (void)resetZoom;
 /* a point of the page area of the core (the viewport) as it stands on the screen of this view */
