@@ -14,9 +14,6 @@ ROOT = Path(__file__).resolve().parent.parent
 # finger
 PAGE = """<!doctype html><meta charset=utf-8><body style='margin:0'>
 <div id=box style='position:absolute;left:20px;top:20px;width:40px;height:40px;background:#468' onclick="document.title='clicks=' + (++window.n) + ' sel=' + String(getSelection())"></div>
-<div role=button style="position:absolute;left:100px;top:20px;font:20px sans-serif" onclick="document.title='button '+(++window.n)"><span>finish</span></div>
-<iframe style="position:absolute;left:190px;top:80px;width:110px;height:60px;border:0"
-    srcdoc="<body style='margin:0;font:20px sans-serif'>inside</body>"></iframe>
 <p id=text style='position:absolute;left:20px;top:100px;margin:0;font-size:24px'>some words to select</p>
 <a id=link href='/next' style='position:absolute;left:20px;top:200px;font-size:24px'>a link to hold</a>
 <img id=pic src='/pic.png' style='position:absolute;left:20px;top:260px;width:60px;height:60px'>
@@ -33,6 +30,15 @@ PAGE = """<!doctype html><meta charset=utf-8><body style='margin:0'>
         document.title = 'editable=' + selection;
 });
 window.n = 0; document.title = 'clicks=0 sel=';</script>"""
+
+
+# a tap next to a frame can clear the parent selection before onclick reads it
+CONTROLS = """<!doctype html><meta charset=utf-8><title>controls</title>
+<script>window.n = 0</script>
+<div role=button style="position:absolute;left:100px;top:20px;font:20px sans-serif" onclick="document.title='button '+(++window.n)"><span>finish</span></div>
+<iframe style="position:absolute;left:190px;top:80px;width:110px;height:60px;border:0"
+    srcdoc="<body style='margin:0;font:20px sans-serif'>inside</body>"></iframe>
+"""
 
 
 CLIPBOARD = """<!doctype html><meta name=viewport content="width=device-width">
@@ -64,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        page = {"/": PAGE, "/clipboard": CLIPBOARD}.get(self.path, "<!doctype html><title>next page</title>")
+        page = {"/": PAGE, "/controls": CONTROLS, "/clipboard": CLIPBOARD}.get(self.path, "<!doctype html><title>next page</title>")
         body = page.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -91,14 +97,14 @@ def main():
         # held on a control: nothing is selected, so the release clicks it once
         title, _ = hold(binary, base, directory, "hold:40,40;wait:400")
         assert title == "clicks=1 sel=", title
-        title, _ = hold(binary, base, directory, "hold:120,32;wait:400")
+        title, _ = hold(binary, base + "controls", directory, "hold:120,32;wait:400")
         assert title == "button 1", title
         # held on text: the word is selected and nothing is clicked
         title, _ = hold(binary, base, directory, "hold:60,115;wait:400")
         assert title == "clicks=0 sel=", title
         title, log = hold(binary, base, directory, "hold:60,115;tap:40,40;wait:400")
         assert title.startswith("clicks=1 sel=") and title.removeprefix("clicks=1 sel=") in {"some", "words"}, title
-        _, log = hold(binary, base, directory, "hold:215,90;copy;wait:200")
+        _, log = hold(binary, base + "controls", directory, "hold:215,90;copy;wait:200")
         assert "copied 6 bytes" in log, log
         # held on a link: its sheet opens and the page does not navigate
         title, log = hold(binary, base, directory, "hold:30,212;wait:400")
