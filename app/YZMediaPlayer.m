@@ -102,8 +102,8 @@ static NSUInteger YZSessionHolders;
     _item = [_player.currentItem retain];
     if (!_item) {
         [self send:YOZORA_MEDIA_ERROR value:4 extra:0];
-        _shut = YES;
         _failed = YES;
+        [self shutDown];
         return self;
     }
     if (request->video) {
@@ -121,6 +121,7 @@ static NSUInteger YZSessionHolders;
     [_item addObserver:self forKeyPath:@"status" options:0 context:&YZStatusContext];
     [_item addObserver:self forKeyPath:@"loadedTimeRanges" options:0 context:&YZBufferContext];
     [_item addObserver:self forKeyPath:@"playbackLikelyToKeepUp" options:0 context:&YZBufferContext];
+    [_item addObserver:self forKeyPath:@"playbackBufferFull" options:0 context:&YZBufferContext];
     [_item addObserver:self forKeyPath:@"playbackBufferEmpty" options:0 context:&YZBufferContext];
     [_item addObserver:self forKeyPath:@"presentationSize" options:0 context:&YZSizeContext];
     [_player addObserver:self forKeyPath:@"rate" options:0 context:&YZRateContext];
@@ -134,6 +135,15 @@ static NSUInteger YZSessionHolders;
     __block YZMediaPlayer *player = self;
     _timeToken = [[_player addPeriodicTimeObserverForInterval:CMTimeMakeWithSeconds(YZTimeStep, YZTimescale) queue:NULL
                                                    usingBlock:^(CMTime time) { [player tick:CMTimeGetSeconds(time)]; }] retain];
+    // a cached stream can be ready before the observers are in place
+    if (_item.status == AVPlayerItemStatusFailed)
+        [self failWithError:_item.error];
+    else if (_item.status == AVPlayerItemStatusReadyToPlay)
+        [self reportItem];
+    if (_displayEvents && [[_layer valueForKey:@"readyForDisplay"] boolValue] && !_sentFrame && !_shut) {
+        _sentFrame = YES;
+        [self send:YOZORA_MEDIA_FRAME value:0 extra:0];
+    }
     return self;
 }
 
@@ -450,7 +460,7 @@ static NSUInteger YZSessionHolders;
             break;
         }
     }
-    if (_item.playbackBufferEmpty && _wantPlaying) {
+    if (_item.playbackBufferEmpty && !_item.playbackBufferFull && _wantPlaying) {
         [self send:YOZORA_MEDIA_READY value:0 extra:0];
     } else if (_item.playbackLikelyToKeepUp || _item.playbackBufferFull) {
         [self send:YOZORA_MEDIA_READY value:1 extra:0];
@@ -523,6 +533,7 @@ static NSUInteger YZSessionHolders;
         [_item removeObserver:self forKeyPath:@"status" context:&YZStatusContext];
         [_item removeObserver:self forKeyPath:@"loadedTimeRanges" context:&YZBufferContext];
         [_item removeObserver:self forKeyPath:@"playbackLikelyToKeepUp" context:&YZBufferContext];
+        [_item removeObserver:self forKeyPath:@"playbackBufferFull" context:&YZBufferContext];
         [_item removeObserver:self forKeyPath:@"playbackBufferEmpty" context:&YZBufferContext];
         [_item removeObserver:self forKeyPath:@"presentationSize" context:&YZSizeContext];
         [_player removeObserver:self forKeyPath:@"rate" context:&YZRateContext];
