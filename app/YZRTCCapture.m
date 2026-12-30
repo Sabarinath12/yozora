@@ -180,7 +180,8 @@ static void YZRTCRecord(void *context, AudioQueueRef queue, AudioQueueBufferRef 
 - (void)start:(BOOL)allowed {
     if (_stopped)
         return;
-    if (!allowed || !(_camera ? [self startCamera] : [self startAudio])) {
+    if (!allowed || [UIApplication sharedApplication].applicationState == UIApplicationStateBackground ||
+        !(_camera ? [self startCamera] : [self startAudio])) {
         yozora_rtc_device_failed(_requestID);
         [self stop];
     }
@@ -208,11 +209,15 @@ static void YZRTCRecord(void *context, AudioQueueRef queue, AudioQueueBufferRef 
 }
 
 - (void)interrupted:(NSNotification *)notification {
-    (void)notification;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        yozora_rtc_device_failed(_requestID);
-        [self stop];
-    });
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self interrupted:notification]; });
+        return;
+    }
+    if (_stopped)
+        return;
+    // the permission reply can already be queued when ios hides the app
+    yozora_rtc_device_failed(_requestID);
+    [self stop];
 }
 
 - (void)stop {
