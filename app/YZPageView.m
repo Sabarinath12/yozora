@@ -120,6 +120,7 @@ typedef struct {
 
 @implementation YZPageView
 @synthesize selectionHidden = _selectionHidden;
+@synthesize sampledBackgroundColor = _sampledBackgroundColor;
 @synthesize core = _core;
 @synthesize delegate = _delegate;
 
@@ -175,6 +176,7 @@ typedef struct {
     [_zoomHost release];
     [_mediaLayers release];
     [_videoPlaces release];
+    [_sampledBackgroundColor release];
     [super dealloc];
 }
 
@@ -215,13 +217,26 @@ typedef struct {
     return _panning || _pinching || [self flinging];
 }
 
+- (void)setSampledBackgroundColor:(UIColor *)color {
+    if (color == _sampledBackgroundColor || (color && _sampledBackgroundColor && [color isEqual:_sampledBackgroundColor]))
+        return;
+    [color retain];
+    [_sampledBackgroundColor release];
+    _sampledBackgroundColor = color;
+    if (_sampledBackgroundColor && ![self.backgroundColor isEqual:_sampledBackgroundColor])
+        self.backgroundColor = _sampledBackgroundColor;
+}
+
 - (void)showScene:(yozora_scene *)scene {
     [_sceneView showScene:scene];
     // the layers stand where this scene put them, before the scroll of the moment moves them
     [self measureVideos:YES];
     // where a tile is not there yet the page color shows, not white, a dark page flashed white when scrolled
-    // faster than it was painted
-    if (scene && !*yozora_scene_error(scene)) {
+    // faster than it was painted; prefer the sampled page edge color when the root layer reports default white
+    if (_sampledBackgroundColor) {
+        if (![self.backgroundColor isEqual:_sampledBackgroundColor])
+            self.backgroundColor = _sampledBackgroundColor;
+    } else if (scene && !*yozora_scene_error(scene)) {
         const yozora_scene_layer *layers = yozora_scene_layers(scene);
         unsigned count = yozora_scene_layer_count(scene);
         for (unsigned i = 0; i < count; ++i) {
