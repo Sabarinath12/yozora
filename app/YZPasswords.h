@@ -49,5 +49,5 @@
 + (YZPasswordCapture *)captureFromAnswer:(NSString *)answer;
 /* a script that fills the one empty password field of the page and the login field before it, "filled" when it did. a page with more than
    one password field (a sign up or a change of password) is left alone */
-+ (NSString *)fillScriptWithUser:(NSString *)user password:(NSString *)password;
++ (NSString *)fillScriptWithUser:(NSString *)user password:(NSString *)password address:(NSString *)address;
 @end

@@ -239,8 +239,10 @@ static NSString *const YZPasswordFinder =
     return capture;
 }
 
-+ (NSString *)fillScriptWithUser:(NSString *)user password:(NSString *)password {
-    NSData *json = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObjects:user ? user : @"", password ? password : @"", nil] options:0 error:NULL];
++ (NSString *)fillScriptWithUser:(NSString *)user password:(NSString *)password address:(NSString *)address {
+    if (![self siteOfAddress:address])
+        return nil;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObjects:user ? user : @"", password ? password : @"", address, nil] options:0 error:NULL];
     NSString *values = json ? [[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] autorelease] : nil;
     if (!values)
         return nil;
@@ -248,8 +250,8 @@ static NSString *const YZPasswordFinder =
     values = [[values stringByReplacingOccurrencesOfString:@" " withString:@"\\u2028"] stringByReplacingOccurrencesOfString:@" " withString:@"\\u2029"];
     return [NSString stringWithFormat:@"%@"
         "(function (values) {"
-         "  var fields = document.querySelectorAll('input[type=password]');"
-         "  if (fields.length != 1 || fields[0].value) return '';"
+         "  function current() { return location.href.split('#')[0] === values[2].split('#')[0]; }"
+         "  if (!current()) return '';"
          "  function put(field, value) {"
          "    field.value = value;"
          "    ['input', 'change'].forEach(function (name) {"
@@ -258,10 +260,28 @@ static NSString *const YZPasswordFinder =
          "      field.dispatchEvent(event);"
          "    });"
          "  }"
-         "  var login = yzLogin(fields[0], false);"
-         "  if (login && !login.value && values[0]) put(login, values[0]);"
-         "  put(fields[0], values[1]);"
-         "  return 'filled';"
+         "  function fill() {"
+         "    if (!current()) return '';"
+         "    var fields = document.querySelectorAll('input[type=password]');"
+         "    if (!fields.length) return 'waiting';"
+         "    if (fields.length !== 1) return '';"
+         "    var pw = fields[0], login = yzLogin(pw, false);"
+         "    if (pw.value || pw.disabled || pw.readOnly || pw.autocomplete === 'new-password') return '';"
+         "    if (login && login.value && login.value !== values[0]) return '';"
+         "    if (login && !login.value && values[0]) put(login, values[0]);"
+         "    if (!current() || !document.contains(pw) || pw.type !== 'password' || pw.value) return '';"
+         "    put(pw, values[1]);"
+         "    return 'filled';"
+         "  }"
+         // login forms built by scripts can appear after the load event
+         "  var result = fill();"
+         "  if (result !== 'waiting') return result;"
+         "  var observer = new MutationObserver(function () { if (fill() !== 'waiting') stop(); });"
+         "  function stop() { observer.disconnect(); clearTimeout(timer); removeEventListener('pagehide', stop); }"
+         "  var timer = setTimeout(stop, 15000);"
+         "  addEventListener('pagehide', stop);"
+         "  observer.observe(document, {childList:true, subtree:true, attributes:true, attributeFilter:['type']});"
+         "  return '';"
          "})(%@)", YZPasswordFinder, values];
 }
 

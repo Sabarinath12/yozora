@@ -2506,7 +2506,8 @@ static const CGFloat YZTabStripHeight = 44;
 // sees the values like typed ones, so only the exact site of the top frame gets them
 - (void)fillPasswordOfLoadedPage {
     YZTranslation *runner = [self currentTab].translation;
-    NSString *site = [YZPasswords siteOfAddress:[self currentURL]];
+    NSString *address = [self currentURL];
+    NSString *site = [YZPasswords siteOfAddress:address];
     if (!runner || !site)
         return;
     NSArray *accounts = [YZPasswords accountsForSite:site];
@@ -2514,7 +2515,7 @@ static const CGFloat YZTabStripHeight = 44;
         return;
     YZPasswordAccount *account = [accounts objectAtIndex:0];
     NSString *password = [YZPasswords passwordForSite:site user:account.user];
-    NSString *script = password ? [YZPasswords fillScriptWithUser:account.user password:password] : nil;
+    NSString *script = password ? [YZPasswords fillScriptWithUser:account.user password:password address:address] : nil;
     if (script)
         [runner runScript:script completion:^(NSString *answer) { (void)answer; }];
 }
