@@ -1326,6 +1326,7 @@ static NSArray *YZSiteHeaders;
 
 - (void)dealloc {
     [YZCrash noteLifecycle:@"dealloc" object:self];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     YZShapeSetMorphPaused(NO);
     [_barFill removeFromSuperview];
@@ -1460,6 +1461,7 @@ static NSArray *YZSiteHeaders;
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [YZCrash noteLifecycle:@"disappear" object:self];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
     // a screen left in the middle of a drag must not leave the balls of the next one stopped
     YZShapeSetMorphPaused(NO);
 }
@@ -1486,7 +1488,7 @@ static NSArray *YZSiteHeaders;
     YZIconTilesCell *cell = (YZIconTilesCell *)[table dequeueReusableCellWithIdentifier:@"YZIconTiles"];
     if (!cell)
         cell = [[[YZIconTilesCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"YZIconTiles"] autorelease];
-    YZSettingsController *me = self;
+    __block YZSettingsController *me = self;
     [cell->choose release];
     cell->choose = [^(NSString *name) { [me chooseIcon:name]; } copy];
     [cell showNote:[self iconNote] enabled:YZAppIconCurrentMode() != YZAppIconUnavailable
