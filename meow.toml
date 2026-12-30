@@ -118,12 +118,13 @@ cflags = ["-fno-objc-arc", "-fno-strict-aliasing", "-fno-exceptions", "-fPIE", "
 # the order cmake linked them; CoreLocation is named here as well because a tree configured before the location
 # code did not list it. SystemConfiguration is for the network watcher of the economy setting (YZSettings.m)
 ldflags = ["-Wl,-search_paths_first", "-Wl,-headerpad_max_install_names", "-Xlinker", "-dead_strip",
-           "-framework", "CoreLocation", "-framework", "SystemConfiguration", "-framework", "Security", "-Wl,-map,build/${slice}/Yozora.map", "@build/${slice}/link.rsp"]
+           "-framework", "CoreLocation", "-framework", "SystemConfiguration", "-framework", "Security", "-Wl,-map,build/${slice}/Yozora.map"]
 needs = ["webcore-${slice}"]
 strip = true
 entitlements = "${ENTITLEMENTS}"
+# the ios 5 sdk exports CAST_ecb_encrypt from libSystem, ios 8.1 needs the copy in openssl
 [target.app-armv7.per_slice.armv7]
-ldflags = ["-nostartfiles", "${CRT_V7}"]
+ldflags = ["-nostartfiles", "${CRT_V7}", "-Wl,-u,_CAST_ecb_encrypt", "${DEPS}/armv7/web/lib/libcrypto.a", "@build/${slice}/link.rsp"]
 [[target.app-armv7.src]]
 files = [
   "app/app_main.m", "app/YZGamepad.m", "app/YZRTCCapture.m", "app/YZBrowserController.m", "app/YZPageView.m", "app/YZSceneView.m", "app/YZTheme.m",
@@ -196,14 +197,14 @@ cflags = ["-fno-objc-arc", "-fno-strict-aliasing", "-fno-exceptions", "-fPIE", "
 # the order cmake linked them; CoreLocation is named here as well because a tree configured before the location
 # code did not list it. SystemConfiguration is for the network watcher of the economy setting (YZSettings.m)
 ldflags = ["-Wl,-search_paths_first", "-Wl,-headerpad_max_install_names", "-Xlinker", "-dead_strip",
-           "-framework", "CoreLocation", "-framework", "SystemConfiguration", "-framework", "Security", "-Wl,-map,build/${slice}/Yozora.map", "@build/${slice}/link.rsp"]
+           "-framework", "CoreLocation", "-framework", "SystemConfiguration", "-framework", "Security", "-Wl,-map,build/${slice}/Yozora.map"]
 needs = ["webcore-${slice}"]
 strip = true
 entitlements = "${ENTITLEMENTS}"
 [target.app.per_slice.armv7]
-ldflags = ["-nostartfiles", "${CRT_V7}"]
+ldflags = ["-nostartfiles", "${CRT_V7}", "-Wl,-u,_CAST_ecb_encrypt", "${DEPS}/armv7/web/lib/libcrypto.a", "@build/${slice}/link.rsp"]
 [target.app.per_slice.arm64]
-ldflags = ["-Wl,-sdk_version,${SDK_V64_VERSION}"]
+ldflags = ["-Wl,-sdk_version,${SDK_V64_VERSION}", "@build/${slice}/link.rsp"]
 [[target.app.src]]
 files = [
   "app/app_main.m", "app/YZGamepad.m", "app/YZRTCCapture.m", "app/YZBrowserController.m", "app/YZPageView.m", "app/YZSceneView.m", "app/YZTheme.m",

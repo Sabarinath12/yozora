@@ -39,6 +39,9 @@ def check(ipa, tc, installer):
             if len(archs) > 1:
                 thin = Path(directory) / arch
                 subprocess.run([tc / "lipo", binary, "-thin", arch, "-output", thin], check=True)
+            if arch == "armv7":
+                imports = subprocess.check_output([tc / "llvm-nm", "-uj", thin], text=True).splitlines()
+                assert "_CAST_ecb_encrypt" not in imports, "ios 8 needs the static openssl symbol"
             rights = plistlib.loads(subprocess.check_output([tc / "ldid", "-e", thin]))
             assert rights == {"com.apple.developer.web-browser": True, "keychain-access-groups": [info["CFBundleIdentifier"]]}
             assert b"YZInterpreterBuild" in thin.read_bytes()
