@@ -8,6 +8,8 @@
 #include "yozora_core.h"
 #if defined(__arm64__)
 #import "../core/core/YozoraMetal.h"
+#elif defined(__arm__)
+#import "../core/core/YozoraGLES.h"
 #endif
 
 static const CGFloat YZOverlayWidth = 236;
@@ -188,6 +190,25 @@ static NSString *YZMachineIdentifier(void) {
         return;
     case 3:
         [self setValue:YZOverlayGPU text:@"Metal waits for a page" color:[UIColor whiteColor]];
+        return;
+    default:
+        break;
+    }
+#elif defined(__arm__)
+    yozora_gles_info info;
+    yozora_gles_info_read(&info);
+    char held[16];
+    yozora_format_bytes(info.surface_bytes, held, sizeof held);
+    switch (info.state) {
+    case 1:
+        [self setValue:YZOverlayGPU text:[NSString stringWithFormat:@"GLES %llu  cpu %llu  %s", info.tiles, info.fallbacks, held]
+                 color:info.fallbacks * 10 > info.tiles ? YZWarn() : YZGood()];
+        return;
+    case 2:
+        [self setValue:YZOverlayGPU text:@"GLES refused, cpu" color:YZBad()];
+        return;
+    case 3:
+        [self setValue:YZOverlayGPU text:@"GLES waits for a page" color:[UIColor whiteColor]];
         return;
     default:
         break;

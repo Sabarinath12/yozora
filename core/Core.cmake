@@ -62,6 +62,11 @@ function(yozora_add_core)
         target_include_directories(YozoraCore PRIVATE "${CMAKE_SOURCE_DIR}/Source/ThirdParty/skia")
         set_source_files_properties("${yozora_root}/core/core/YozoraMetal.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         target_link_libraries(YozoraCore PUBLIC "-weak_framework Metal" "-weak_framework IOSurface")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "iOS" AND CMAKE_OSX_ARCHITECTURES STREQUAL "armv7")
+        target_sources(YozoraCore PRIVATE "${yozora_root}/core/core/YozoraGLES.mm")
+        target_include_directories(YozoraCore PRIVATE "${CMAKE_SOURCE_DIR}/Source/ThirdParty/skia")
+        set_source_files_properties("${yozora_root}/core/core/YozoraGLES.mm" PROPERTIES COMPILE_OPTIONS "-fno-objc-arc")
+        target_link_libraries(YozoraCore PUBLIC "-weak_framework OpenGLES" "-framework CoreVideo")
     endif ()
     # glibc 2.43 declares memchr and strchr with _Generic, which -pedantic reports in C99 mode on the host
     set_source_files_properties("${yozora_root}/core/yozora_types.c" "${yozora_root}/core/yozora_navigation.c"

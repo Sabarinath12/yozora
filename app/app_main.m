@@ -1,5 +1,7 @@
 #if defined(__arm64__)
 #import "../core/core/YozoraMetal.h"
+#elif defined(__arm__)
+#import "../core/core/YozoraGLES.h"
 #endif
 #import <UIKit/UIKit.h>
 #import "YZBrowserController.h"
@@ -266,6 +268,8 @@ static void YZProbeWirelessData(void) {
     (void)application;
 #if defined(__arm64__)
     yozora_metal_set_allowed([YZSettings metal]);
+#elif defined(__arm__)
+    yozora_gles_set_allowed([YZSettings metal]);
 #endif
     YZProbeWirelessData();
 }
@@ -275,11 +279,18 @@ static void YZProbeWirelessData(void) {
     (void)application;
     yozora_metal_trim();
 }
+#elif defined(__arm__)
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
+    (void)application;
+    yozora_gles_trim();
+}
 #endif
 - (void)applicationDidEnterBackground:(UIApplication *)application {
     (void)application;
 #if defined(__arm64__)
     yozora_metal_set_allowed(0);
+#elif defined(__arm__)
+    yozora_gles_set_allowed(0);
 #endif
     [YZCrash applicationDidEnterBackground];
     [_browser saveTabsAndWait];
@@ -299,6 +310,8 @@ static void YZProbeWirelessData(void) {
     // the graphics chip is the app's again before the core thread may run a page
 #if defined(__arm64__)
     yozora_metal_set_allowed([YZSettings metal]);
+#elif defined(__arm__)
+    yozora_gles_set_allowed([YZSettings metal]);
 #endif
     yozora_gl_set_allowed(1);
     [YZCrash applicationWillEnterForeground];

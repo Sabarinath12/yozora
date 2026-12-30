@@ -3,6 +3,8 @@
 #include "yozora_budget.h"
 #if defined(__APPLE__) && defined(__arm64__)
 #include "YozoraMetal.h"
+#elif defined(__APPLE__) && defined(__arm__)
+#include "YozoraGLES.h"
 #endif
 
 #include <skia/core/SkCanvas.h>
@@ -279,6 +281,15 @@ void paintTile(TileJob& job)
         usleep(static_cast<useconds_t>(delay));
 #if defined(__APPLE__) && defined(__arm64__)
     job.image = yozora_metal_tile(job.width, job.height, job.budget, job.previous.get(), job.previous_surface, drawTile, &job, &job.surface, &job.empty, &job.opaque);
+    if (job.image) {
+        if (job.empty) {
+            job.image.reset();
+            job.surface = nullptr;
+        }
+        return;
+    }
+#elif defined(__APPLE__) && defined(__arm__)
+    job.image = yozora_gles_tile(job.width, job.height, job.budget, job.previous.get(), job.previous_surface, drawTile, &job, &job.surface, &job.empty, &job.opaque);
     if (job.image) {
         if (job.empty) {
             job.image.reset();

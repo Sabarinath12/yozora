@@ -8,6 +8,10 @@
 #import "../core/core/YozoraMetal.h"
 // the row exists where the core can paint tiles on the gpu: arm64 from ios 11
 #define YZMetalRows ([[[UIDevice currentDevice] systemVersion] floatValue] >= 11.0f ? row(YZRowMetal) : nil),
+#elif defined(__arm__)
+#import "../core/core/YozoraGLES.h"
+// armv7 paints tiles over OpenGL ES 2.0 + CoreVideo IOSurface from ios 5
+#define YZMetalRows row(YZRowMetal),
 #else
 #define YZMetalRows
 #endif
@@ -1719,7 +1723,12 @@ static NSArray *YZEngineLogos(void) {
     case YZRowUnlockDesigns: return YZT(@"Все оформления");
     case YZRowJit: return @"JIT";
     case YZRowJitState: return YZT(@"Состояние JIT");
-    case YZRowMetal: return @"Metal";
+    case YZRowMetal:
+#if defined(__arm64__)
+        return @"Metal";
+#else
+        return @"OpenGL ES";
+#endif
     case YZRowUpdate: return YZT(@"Обновление");
     case YZRowAbout: return YZT(@"Об Yozora");
     // the row of the icon tiles has a title of its own inside its card
@@ -1903,6 +1912,8 @@ static NSArray *YZEngineLogos(void) {
         [YZSettings setMetal:on];
 #if defined(__arm64__)
         yozora_metal_set_allowed(on);
+#elif defined(__arm__)
+        yozora_gles_set_allowed(on);
 #endif
         break;
     default: break;
