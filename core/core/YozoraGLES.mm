@@ -24,6 +24,7 @@
 #include "include/private/chromium/SkImageChromium.h"
 #include "include/private/chromium/GrDeferredDisplayListRecorder.h"
 #include <dlfcn.h>
+#include <pthread.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -42,21 +43,101 @@ struct ScopeExit {
     ~ScopeExit() { function(); }
 };
 
-dispatch_queue_t gpuQueue()
+// dedicated serial worker thread so EAGLContext stays bound across tiles without per-tile
+// setCurrentContext churn, and unbinds cleanly on backgrounding
+class GlesWorker {
+public:
+    void runSync(std::function<void()> task)
+    {
+        pthread_mutex_lock(&m_lock);
+        ensureStarted();
+        while (m_hasTask)
+            pthread_cond_wait(&m_done, &m_lock);
+        m_task = std::move(task);
+        m_hasTask = true;
+        pthread_cond_signal(&m_wake);
+        while (m_hasTask)
+            pthread_cond_wait(&m_done, &m_lock);
+        pthread_mutex_unlock(&m_lock);
+    }
+
+    void runSyncIfStarted(std::function<void()> task)
+    {
+        pthread_mutex_lock(&m_lock);
+        if (!m_started) {
+            pthread_mutex_unlock(&m_lock);
+            return;
+        }
+        while (m_hasTask)
+            pthread_cond_wait(&m_done, &m_lock);
+        m_task = std::move(task);
+        m_hasTask = true;
+        pthread_cond_signal(&m_wake);
+        while (m_hasTask)
+            pthread_cond_wait(&m_done, &m_lock);
+        pthread_mutex_unlock(&m_lock);
+    }
+
+private:
+    void ensureStarted()
+    {
+        if (m_started)
+            return;
+        pthread_t thread;
+        if (pthread_create(&thread, nullptr, &GlesWorker::entry, this) == 0) {
+            pthread_detach(thread);
+            m_started = true;
+        }
+    }
+
+    static void* entry(void* arg)
+    {
+        pthread_setname_np("yozora.gles");
+        auto* self = static_cast<GlesWorker*>(arg);
+        for (;;) {
+            pthread_mutex_lock(&self->m_lock);
+            while (!self->m_hasTask)
+                pthread_cond_wait(&self->m_wake, &self->m_lock);
+            auto fn = std::move(self->m_task);
+            pthread_mutex_unlock(&self->m_lock);
+
+            NSAutoreleasePool* pool = [[NSAutoreleasePool alloc] init];
+            if (fn)
+                fn();
+            [pool release];
+
+            pthread_mutex_lock(&self->m_lock);
+            self->m_hasTask = false;
+            pthread_cond_broadcast(&self->m_done);
+            pthread_mutex_unlock(&self->m_lock);
+        }
+        return nullptr;
+    }
+
+    pthread_mutex_t m_lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t m_wake = PTHREAD_COND_INITIALIZER;
+    pthread_cond_t m_done = PTHREAD_COND_INITIALIZER;
+    std::function<void()> m_task;
+    bool m_started { false };
+    bool m_hasTask { false };
+};
+
+GlesWorker& worker()
 {
-    static dispatch_queue_t queue = dispatch_queue_create("com.sqmrak.yozora.gles", DISPATCH_QUEUE_SERIAL);
-    return queue;
+    static GlesWorker* instance = new GlesWorker;
+    return *instance;
 }
 
 using GetIOSurfaceFn = void* (*)(CVPixelBufferRef);
 using IOSurfaceGetUseCountFn = int32_t (*)(void*);
 
-// pooled IOSurface-backed CVPixelBuffer; baseline retain/use counts are captured after the first
-// CVOpenGLESTextureCache binding because CoreVideo holds 1 IOSurface use count and textureCache
-// retains the IOSurface once on iOS 8
+// pooled IOSurface-backed CVPixelBuffer with its cached GL_TEXTURE_2D handle so tile reuse
+// avoids per-tile CoreVideo texture creation and cache flushes
 struct SurfaceSlot {
     CVPixelBufferRef pixelBuffer { nullptr };
+    CVOpenGLESTextureRef texture { nullptr };
     void* ioSurface { nullptr };
+    GLuint texID { 0 };
     int width { 0 };
     int height { 0 };
     size_t bytes { 0 };
@@ -66,15 +147,18 @@ struct SurfaceSlot {
 };
 
 std::atomic<bool> allowed { false };
-// hybrid CPU+GPU concurrency: while one raster thread is driving SGX543, a sibling raster thread
-// paints its tile on CPU in parallel instead of blocking idle on gpuQueue()
+// hybrid CPU+GPU concurrency: while one raster thread drives SGX543, a sibling raster thread
+// paints its tile on CPU in parallel instead of waiting idle on the GL worker
 std::atomic<bool> gpuBusy { false };
+std::atomic<bool> formatReady { false };
 std::atomic<unsigned long long> paintedTiles { 0 };
 std::atomic<unsigned long long> fallenTiles { 0 };
 std::atomic<int> readyState { 3 };
 std::atomic<unsigned long long> heldBytes { 0 };
 
+// touched only on yozora.gles (except immutable `format` read after `formatReady` release)
 EAGLContext* eaglContext { nil };
+bool contextBound { false };
 CVOpenGLESTextureCacheRef textureCache { nullptr };
 sk_sp<GrDirectContext> context;
 GrSurfaceCharacterization format;
@@ -88,27 +172,38 @@ void* ioSurfaceLibrary { nullptr };
 GetIOSurfaceFn getIOSurfaceFn { nullptr };
 IOSurfaceGetUseCountFn ioSurfaceGetUseCountFn { nullptr };
 
-struct ScopedEAGL {
-    bool active { false };
-    explicit ScopedEAGL(EAGLContext* ctx)
-    {
-        if (ctx)
-            active = [EAGLContext setCurrentContext:ctx] != NO;
-    }
-    ~ScopedEAGL()
-    {
-        if (active)
-            [EAGLContext setCurrentContext:nil];
-    }
-};
+bool ensureBound()
+{
+    if (!eaglContext)
+        return false;
+    if (contextBound)
+        return true;
+    contextBound = [EAGLContext setCurrentContext:eaglContext] != NO;
+    return contextBound;
+}
+
+void unbindContext(bool finishFirst)
+{
+    if (!contextBound)
+        return;
+    if (finishFirst)
+        glFinish();
+    [EAGLContext setCurrentContext:nil];
+    contextBound = false;
+}
 
 void releaseSlot(SurfaceSlot& slot)
 {
+    if (slot.texture) {
+        CFRelease(slot.texture);
+        slot.texture = nullptr;
+    }
     if (slot.pixelBuffer) {
         CVPixelBufferRelease(slot.pixelBuffer);
         slot.pixelBuffer = nullptr;
     }
     slot.ioSurface = nullptr;
+    slot.texID = 0;
 }
 
 bool idle(const SurfaceSlot& slot)
@@ -127,8 +222,6 @@ bool idle(const SurfaceSlot& slot)
 
 void trim(bool recreateCache)
 {
-    if (textureCache)
-        CVOpenGLESTextureCacheFlush(textureCache, 0);
     for (auto it = surfaces.begin(); it != surfaces.end();) {
         if (!idle(*it)) {
             ++it;
@@ -139,6 +232,8 @@ void trim(bool recreateCache)
         it = surfaces.erase(it);
     }
     heldBytes = allocated;
+    if (textureCache)
+        CVOpenGLESTextureCacheFlush(textureCache, 0);
     if (recreateCache && surfaces.empty() && textureCache && eaglContext) {
         CFRelease(textureCache);
         textureCache = nullptr;
@@ -157,38 +252,17 @@ SurfaceSlot* findByIOSurface(void* ioSurface)
     return nullptr;
 }
 
-CVOpenGLESTextureRef bindTexture(const SurfaceSlot& slot, GrBackendTexture* outBackend)
+GrBackendTexture backendTextureFor(const SurfaceSlot& slot)
 {
-    if (!textureCache)
-        return nullptr;
-    CVOpenGLESTextureRef cvTex = nullptr;
-    CVReturn status = CVOpenGLESTextureCacheCreateTextureFromImage(kCFAllocatorDefault, textureCache, slot.pixelBuffer, nullptr,
-        GL_TEXTURE_2D, GL_RGBA, slot.width, slot.height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, 0, &cvTex);
-    if (status != kCVReturnSuccess || !cvTex)
-        return nullptr;
-    GLuint texID = CVOpenGLESTextureGetName(cvTex);
-    glBindTexture(GL_TEXTURE_2D, texID);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    if (context)
-        context->resetContext(kTextureBinding_GrGLBackendState);
-    if (outBackend) {
-        GrGLTextureInfo info;
-        info.fTarget = GL_TEXTURE_2D;
-        info.fID = texID;
-        info.fFormat = GR_GL_RGBA8;
-        *outBackend = GrBackendTextures::MakeGL(slot.width, slot.height, skgpu::Mipmapped::kNo, info);
-    }
-    return cvTex;
+    GrGLTextureInfo info;
+    info.fTarget = GL_TEXTURE_2D;
+    info.fID = slot.texID;
+    info.fFormat = GR_GL_RGBA8;
+    return GrBackendTextures::MakeGL(slot.width, slot.height, skgpu::Mipmapped::kNo, info);
 }
 
 SurfaceSlot* acquire(int width, int height, size_t budget, void* excludeSurface)
 {
-    if (textureCache)
-        CVOpenGLESTextureCacheFlush(textureCache, 0);
     for (auto& slot : surfaces) {
         if (slot.width == width && slot.height == height && slot.ioSurface != excludeSurface && idle(slot))
             return &slot;
@@ -224,22 +298,31 @@ SurfaceSlot* acquire(int width, int height, size_t budget, void* excludeSurface)
         return nullptr;
     }
 
-    SurfaceSlot slot;
-    slot.pixelBuffer = pb;
-    slot.ioSurface = ioSurface;
-    slot.width = width;
-    slot.height = height;
-    slot.bytes = actualBytes;
-
-    // bind once before recording baseline counts so CoreVideo's textureCache retain is included
-    CVOpenGLESTextureRef primeTex = bindTexture(slot, nullptr);
-    if (!primeTex) {
+    CVOpenGLESTextureRef cvTex = nullptr;
+    if (!textureCache || CVOpenGLESTextureCacheCreateTextureFromImage(kCFAllocatorDefault, textureCache, pb, nullptr,
+            GL_TEXTURE_2D, GL_RGBA, width, height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, 0, &cvTex) != kCVReturnSuccess || !cvTex) {
         CVPixelBufferRelease(pb);
         return nullptr;
     }
-    CFRelease(primeTex);
-    CVOpenGLESTextureCacheFlush(textureCache, 0);
 
+    GLuint texID = CVOpenGLESTextureGetName(cvTex);
+    glBindTexture(GL_TEXTURE_2D, texID);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (context)
+        context->resetContext(kTextureBinding_GrGLBackendState);
+
+    SurfaceSlot slot;
+    slot.pixelBuffer = pb;
+    slot.texture = cvTex;
+    slot.ioSurface = ioSurface;
+    slot.texID = texID;
+    slot.width = width;
+    slot.height = height;
+    slot.bytes = actualBytes;
     slot.baseBufferRetainCount = CFGetRetainCount(pb);
     slot.baseSurfaceRetainCount = CFGetRetainCount(static_cast<CFTypeRef>(ioSurface));
     slot.baseUseCount = ioSurfaceGetUseCountFn ? ioSurfaceGetUseCountFn(ioSurface) : 1;
@@ -300,7 +383,7 @@ bool prepare(size_t budget, size_t scratch)
     if (!allowed || unavailable || std::chrono::steady_clock::now() < resumeAt)
         return false;
     if (context)
-        return true;
+        return ensureBound();
 
     const char* step = "symbols";
     getIOSurfaceFn = reinterpret_cast<GetIOSurfaceFn>(dlsym(RTLD_DEFAULT, "CVPixelBufferGetIOSurface"));
@@ -313,54 +396,47 @@ bool prepare(size_t budget, size_t scratch)
         step = "EAGLContext";
         eaglContext = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
     }
-    if (eaglContext) {
-        ScopedEAGL current(eaglContext);
-        if (current.active) {
-            step = "CVOpenGLESTextureCache";
-            if (CVOpenGLESTextureCacheCreate(kCFAllocatorDefault, nullptr, eaglContext, nullptr, &textureCache) == kCVReturnSuccess && textureCache) {
-                step = "GrGLInterface";
-                if (!glesLibrary)
-                    glesLibrary = dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES", RTLD_LAZY);
-                auto interface = GrGLMakeAssembledGLESInterface(glesLibrary, [](void* lib, const char* name) -> GrGLFuncPtr {
-                    void* sym = lib ? dlsym(lib, name) : nullptr;
-                    if (!sym)
-                        sym = dlsym(RTLD_DEFAULT, name);
-                    return reinterpret_cast<GrGLFuncPtr>(sym);
-                });
-                if (interface) {
-                    step = "Ganesh GL context";
-                    GrContextOptions opts;
-                    opts.fShaderCacheStrategy = GrContextOptions::ShaderCacheStrategy::kBackendSource;
-                    context = GrDirectContexts::MakeGL(interface, opts);
-                }
+    if (eaglContext && ensureBound()) {
+        step = "CVOpenGLESTextureCache";
+        if (CVOpenGLESTextureCacheCreate(kCFAllocatorDefault, nullptr, eaglContext, nullptr, &textureCache) == kCVReturnSuccess && textureCache) {
+            step = "GrGLInterface";
+            if (!glesLibrary)
+                glesLibrary = dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES", RTLD_LAZY);
+            auto interface = GrGLMakeAssembledGLESInterface(glesLibrary, [](void* lib, const char* name) -> GrGLFuncPtr {
+                void* sym = lib ? dlsym(lib, name) : nullptr;
+                if (!sym)
+                    sym = dlsym(RTLD_DEFAULT, name);
+                return reinterpret_cast<GrGLFuncPtr>(sym);
+            });
+            if (interface) {
+                step = "Ganesh GL context";
+                GrContextOptions opts;
+                opts.fShaderCacheStrategy = GrContextOptions::ShaderCacheStrategy::kBackendSource;
+                context = GrDirectContexts::MakeGL(interface, opts);
             }
-            if (context) {
-                context->setResourceCacheLimit(scratch);
-                step = "CVPixelBuffer IOSurface";
-                SurfaceSlot* slot = acquire(16, 16, budget, nullptr);
-                if (slot) {
-                    step = "wrapped GL surface";
-                    GrBackendTexture backend;
-                    CVOpenGLESTextureRef cvTex = bindTexture(*slot, &backend);
-                    auto surface = cvTex ? SkSurfaces::WrapBackendTexture(context.get(), backend, kTopLeft_GrSurfaceOrigin, 1,
-                        kRGBA_8888_SkColorType, nullptr, nullptr) : nullptr;
-                    if (surface) {
-                        step = "surface characterization";
-                        bool ok = surface->characterize(&format);
-                        surface.reset();
-                        CFRelease(cvTex);
-                        CVOpenGLESTextureCacheFlush(textureCache, 0);
-                        // drop the tiny 16x16 probe slot right away
-                        trim(false);
-                        if (ok) {
-                            readyState = 1;
-                            const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
-                            yozora_log(YOZORA_LOG_INFO, "raster", "OpenGL ES tiles ready on %s (surface %zu, scratch %zu)",
-                                renderer ? renderer : "unknown", budget, scratch);
-                            return true;
-                        }
-                    } else if (cvTex) {
-                        CFRelease(cvTex);
+        }
+        if (context) {
+            context->setResourceCacheLimit(scratch);
+            step = "CVPixelBuffer IOSurface";
+            SurfaceSlot* slot = acquire(16, 16, budget, nullptr);
+            if (slot) {
+                step = "wrapped GL surface";
+                auto backend = backendTextureFor(*slot);
+                auto surface = SkSurfaces::WrapBackendTexture(context.get(), backend, kTopLeft_GrSurfaceOrigin, 1,
+                    kRGBA_8888_SkColorType, nullptr, nullptr);
+                if (surface) {
+                    step = "surface characterization";
+                    bool ok = surface->characterize(&format);
+                    surface.reset();
+                    // release the 16x16 probe slot right away
+                    trim(false);
+                    if (ok) {
+                        formatReady.store(true, std::memory_order_release);
+                        readyState = 1;
+                        const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+                        yozora_log(YOZORA_LOG_INFO, "raster", "OpenGL ES tiles ready on %s (surface %zu, scratch %zu)",
+                            renderer ? renderer : "unknown", budget, scratch);
+                        return true;
                     }
                 }
             }
@@ -368,12 +444,14 @@ bool prepare(size_t budget, size_t scratch)
     }
 
     if (eaglContext) {
-        ScopedEAGL current(eaglContext);
-        context.reset();
-        trim(false);
-        if (textureCache) {
-            CFRelease(textureCache);
-            textureCache = nullptr;
+        if (ensureBound()) {
+            context.reset();
+            trim(false);
+            if (textureCache) {
+                CFRelease(textureCache);
+                textureCache = nullptr;
+            }
+            unbindContext(false);
         }
     }
     [eaglContext release];
@@ -389,8 +467,8 @@ void glesBudgets(size_t rasterBudget, size_t* surfaceBudget, size_t* scratchBudg
     yozora_metal_budget(rasterBudget, surfaceBudget, scratchBudget);
     // keep 512 MB armv7 devices comfortably clear of Jetsam while recycling pooled surfaces cleanly
     if (rasterBudget <= 24 * 1024 * 1024) {
-        *surfaceBudget = std::min(*surfaceBudget, static_cast<size_t>(12 * 1024 * 1024));
-        *scratchBudget = std::min(*scratchBudget, static_cast<size_t>(4 * 1024 * 1024));
+        *surfaceBudget = std::min(*surfaceBudget, static_cast<size_t>(10 * 1024 * 1024));
+        *scratchBudget = std::min(*scratchBudget, static_cast<size_t>(3 * 1024 * 1024));
     }
 }
 
@@ -403,29 +481,23 @@ void yozora_gles_set_allowed(int value)
         value = 0;
     allowed.store(value != 0);
     if (!value) {
-        // drain any in-flight GL commands before backgrounding so iOS never kills the app in GPUSandbox
-        dispatch_sync(gpuQueue(), ^{
-            if (eaglContext) {
-                ScopedEAGL current(eaglContext);
-                if (current.active)
-                    glFinish();
-            }
+        // finish all GL work and unbind before backgrounding so iOS never kills the app in GPUSandbox
+        worker().runSyncIfStarted([] {
+            if (eaglContext)
+                unbindContext(true);
         });
     }
 }
 
 void yozora_gles_trim()
 {
-    dispatch_sync(gpuQueue(), ^{
+    worker().runSyncIfStarted([] {
         resumeAt = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        if (eaglContext && allowed) {
-            ScopedEAGL current(eaglContext);
-            if (current.active) {
-                trim(true);
-                if (context)
-                    context->freeGpuResources();
-                glFlush();
-            }
+        if (eaglContext && allowed && ensureBound()) {
+            trim(true);
+            if (context)
+                context->freeGpuResources();
+            glFlush();
         }
     });
 }
@@ -436,118 +508,63 @@ static sk_sp<SkImage> paintOnGpu(int width, int height, size_t budget, SkImage* 
     size_t surfaceBudget = 0, scratchBudget = 0;
     glesBudgets(budget, &surfaceBudget, &scratchBudget);
     GrSurfaceCharacterization characterization;
-    auto* target = &characterization;
     sk_sp<SkImage> prior = sk_ref_sp(previous);
-    auto* priorImage = &prior;
-    CVOpenGLESTextureRef prevTex = nullptr;
-    auto* prevTexPtr = &prevTex;
 
-    dispatch_sync(gpuQueue(), ^{
-        NSAutoreleasePool* pool = [[NSAutoreleasePool alloc] init];
-        if (prepare(surfaceBudget, scratchBudget)) {
-            ScopedEAGL current(eaglContext);
-            if (current.active) {
-                *target = format.createResized(width, height);
-                if (previousSurface) {
-                    SurfaceSlot* prevSlot = findByIOSurface(previousSurface);
-                    priorImage->reset();
-                    if (prevSlot && prevSlot->width == width && prevSlot->height == height) {
-                        GrBackendTexture backend;
-                        *prevTexPtr = bindTexture(*prevSlot, &backend);
-                        if (*prevTexPtr) {
-                            auto promise = GrPromiseImageTexture::Make(backend);
-                            if (promise) {
-                                *priorImage = SkImages::PromiseTextureFrom(context->threadSafeProxy(), backend.getBackendFormat(),
-                                    { width, height }, skgpu::Mipmapped::kNo, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType,
-                                    kPremul_SkAlphaType, nullptr,
-                                    [](void* value) { return sk_ref_sp(static_cast<GrPromiseImageTexture*>(value)); },
-                                    [](void* value) { static_cast<GrPromiseImageTexture*>(value)->unref(); }, promise.release());
-                            }
-                            if (!*priorImage) {
-                                CFRelease(*prevTexPtr);
-                                *prevTexPtr = nullptr;
-                            }
-                        }
+    // fast path: once initialized, tiles without partial-damage previousSurface skip the pre-DDL
+    // worker hop completely because `format` is immutable
+    if (formatReady.load(std::memory_order_acquire) && !previousSurface) {
+        characterization = format.createResized(width, height);
+    } else {
+        worker().runSync([&] {
+            if (!prepare(surfaceBudget, scratchBudget))
+                return;
+            characterization = format.createResized(width, height);
+            if (previousSurface) {
+                SurfaceSlot* prevSlot = findByIOSurface(previousSurface);
+                prior.reset();
+                if (prevSlot && prevSlot->width == width && prevSlot->height == height) {
+                    auto backend = backendTextureFor(*prevSlot);
+                    auto promise = GrPromiseImageTexture::Make(backend);
+                    if (promise) {
+                        prior = SkImages::PromiseTextureFrom(context->threadSafeProxy(), backend.getBackendFormat(),
+                            { width, height }, skgpu::Mipmapped::kNo, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType,
+                            kPremul_SkAlphaType, nullptr,
+                            [](void* value) { return sk_ref_sp(static_cast<GrPromiseImageTexture*>(value)); },
+                            [](void* value) { static_cast<GrPromiseImageTexture*>(value)->unref(); }, promise.release());
                     }
                 }
             }
-        }
-        [pool release];
-    });
-
-    if (!characterization.isValid() || (previous && !prior)) {
-        if (prevTex) {
-            dispatch_sync(gpuQueue(), ^{
-                ScopedEAGL current(eaglContext);
-                priorImage->reset();
-                CFRelease(*prevTexPtr);
-                *prevTexPtr = nullptr;
-                if (textureCache)
-                    CVOpenGLESTextureCacheFlush(textureCache, 0);
-            });
-        }
-        return nullptr;
+        });
     }
+
+    if (!characterization.isValid() || (previous && !prior))
+        return nullptr;
 
     GrDeferredDisplayListRecorder recorder(characterization);
     auto canvas = recorder.getCanvas();
-    if (!canvas) {
-        if (prevTex) {
-            dispatch_sync(gpuQueue(), ^{
-                ScopedEAGL current(eaglContext);
-                priorImage->reset();
-                CFRelease(*prevTexPtr);
-                *prevTexPtr = nullptr;
-            });
-        }
+    if (!canvas)
         return nullptr;
-    }
     draw(*canvas, prior.get(), job);
     auto ddl = recorder.detach();
-    if (!ddl) {
-        if (prevTex) {
-            dispatch_sync(gpuQueue(), ^{
-                ScopedEAGL current(eaglContext);
-                priorImage->reset();
-                CFRelease(*prevTexPtr);
-                *prevTexPtr = nullptr;
-            });
-        }
+    if (!ddl)
         return nullptr;
-    }
 
     sk_sp<SkImage> image;
-    auto* output = &image;
-    auto* recorded = &ddl;
-
-    dispatch_sync(gpuQueue(), ^{
-        NSAutoreleasePool* pool = [[NSAutoreleasePool alloc] init];
-        ScopedEAGL current(eaglContext);
-        // release DDL, promise image and transient GL texture on this serial queue while the GL context is current
-        ScopeExit release { [priorImage, recorded, prevTexPtr, pool] {
-            priorImage->reset();
-            recorded->reset();
-            if (*prevTexPtr) {
-                CFRelease(*prevTexPtr);
-                *prevTexPtr = nullptr;
-            }
-            if (textureCache)
-                CVOpenGLESTextureCacheFlush(textureCache, 0);
-            [pool release];
+    worker().runSync([&] {
+        // release DDL and promise image on the GL thread while context is bound
+        ScopeExit release { [&] {
+            prior.reset();
+            ddl.reset();
         } };
-        if (!allowed || !current.active || !context || std::chrono::steady_clock::now() < resumeAt)
+        if (!allowed || !prepare(surfaceBudget, scratchBudget) || !context)
             return;
         SurfaceSlot* slot = acquire(width, height, surfaceBudget, previousSurface);
         if (!slot)
             return;
-        GrBackendTexture backend;
-        CVOpenGLESTextureRef cvTex = bindTexture(*slot, &backend);
-        if (!cvTex)
-            return;
-        ScopeExit releaseDrawTex { [cvTex] { CFRelease(cvTex); } };
+        auto backend = backendTextureFor(*slot);
         auto surface = SkSurfaces::WrapBackendTexture(context.get(), backend, kTopLeft_GrSurfaceOrigin, 1,
             kRGBA_8888_SkColorType, nullptr, nullptr);
-        if (!surface || !skgpu::ganesh::DrawDDL(surface.get(), *recorded))
+        if (!surface || !skgpu::ganesh::DrawDDL(surface.get(), ddl))
             return;
         context->flush();
         if (!context->submit(GrSyncCpu::kYes) || context->abandoned())
@@ -557,8 +574,8 @@ static sk_sp<SkImage> paintOnGpu(int width, int height, size_t budget, SkImage* 
         if (!scanAlpha(slot->pixelBuffer, width, height, empty, opaque))
             return;
         auto info = SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-        *output = SkImages::DeferredFromGenerator(std::make_unique<SurfaceImage>(info, slot->pixelBuffer));
-        if (*output)
+        image = SkImages::DeferredFromGenerator(std::make_unique<SurfaceImage>(info, slot->pixelBuffer));
+        if (image)
             *contents = slot->ioSurface;
     });
     return image;
@@ -570,7 +587,7 @@ sk_sp<SkImage> yozora_gles_tile(int width, int height, size_t budget, SkImage* p
     if (!allowed || width <= 0 || height <= 0)
         return nullptr;
     // hybrid CPU+GPU scheduling: if the GPU is already busy on the other raster thread,
-    // let this thread rasterize on CPU in parallel instead of waiting idle on gpuQueue()
+    // let this thread rasterize on CPU in parallel instead of waiting idle on the GL thread
     if (gpuBusy.exchange(true, std::memory_order_acquire)) {
         ++fallenTiles;
         return nullptr;
