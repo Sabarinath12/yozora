@@ -93,7 +93,18 @@ static BOOL YZChecking;
     return release && yozora_version_compare([[self installedVersion] UTF8String], [release.tag UTF8String], &order) && order < 0;
 }
 
++ (NSURL *)packageURL {
+    NSString *path = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@".yozora-package"];
+    NSString *package = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    package = [package stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (![package isEqualToString:@"com.sqmrak.yozora"] && ![package isEqualToString:@"com.sqmrak.yozora.armv7"])
+        return nil;
+    return [NSURL URLWithString:[@"cydia://package/" stringByAppendingString:package]];
+}
+
 + (BOOL)canInstallInApp {
+    if ([self packageURL] || [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"YZInterpreterBuild"] boolValue])
+        return NO;
     return access("/Library/MobileSubstrate/DynamicLibraries/AppSyncUnified-installd.dylib", R_OK) == 0
         || access("/var/jb/Library/MobileSubstrate/DynamicLibraries/AppSyncUnified-installd.dylib", R_OK) == 0
         || access("/var/jb/usr/lib/TweakInject/AppSyncUnified-installd.dylib", R_OK) == 0;

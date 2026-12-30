@@ -227,6 +227,7 @@ static void YZFillRounded(CGContextRef context, CGRect rect, CGFloat radius, CGG
     YZRelease *release = [YZUpdate cachedRelease];
     BOOL newer = [YZUpdate isNewer:release];
     BOOL checking = [YZUpdate checking];
+    BOOL package = [YZUpdate packageURL] != nil;
     BOOL install = [YZUpdate canInstallInApp];
     YZUpdaterState state = updater.state;
     UIColor *text = [YZTheme textColor], *subtle = [YZTheme subtleTextColor];
@@ -250,7 +251,7 @@ static void YZFillRounded(CGContextRef context, CGRect rect, CGFloat radius, CGG
         [self add:[self labelWithText:[NSString stringWithFormat:@"%@: %@", YZT(@"Новейшая"), latest] font:[YZTheme boldSystemFontOfSize:16] color:text center:YES lines:0] kind:YZItemLabel gap:2];
     }
     if (newer && !install && state == YZUpdaterIdle)
-        [self add:[self labelWithText:YZT(@"Без джейлбрейка с AppSync файл ставится вручную: страница релиза откроется во вкладке") font:[YZTheme systemFontOfSize:13]
+        [self add:[self labelWithText:package ? YZT(@"Обновите Yozora через менеджер пакетов.") : YZT(@"Откроется страница релиза для ручной установки.") font:[YZTheme systemFontOfSize:13]
                                 color:subtle center:YES lines:0] kind:YZItemLabel gap:10];
     if (state == YZUpdaterWorking || state == YZUpdaterInstalling) {
         _progress = [[YZUpdateProgress alloc] initWithFrame:CGRectZero];
@@ -263,7 +264,7 @@ static void YZFillRounded(CGContextRef context, CGRect rect, CGFloat radius, CGG
     }
     NSMutableArray *buttons = [NSMutableArray array];
     if (state == YZUpdaterIdle && newer) {
-        [buttons addObject:[self buttonWithTitle:install ? YZT(@"Установить обновление") : YZT(@"Открыть релиз") action:YZActionPrimary primary:YES]];
+        [buttons addObject:[self buttonWithTitle:package ? YZT(@"Открыть пакет") : install ? YZT(@"Установить обновление") : YZT(@"Открыть релиз") action:YZActionPrimary primary:YES]];
         if (_compact)
             [buttons addObject:[self buttonWithTitle:YZT(@"Позже") action:YZActionLater primary:NO]];
         else
@@ -306,7 +307,8 @@ static void YZFillRounded(CGContextRef context, CGRect rect, CGFloat radius, CGG
         if ([YZUpdate canInstallInApp]) {
             [updater startWithRelease:_release];
         } else {
-            if (_openPage)
+            NSURL *package = [YZUpdate packageURL];
+            if ((!package || ![[UIApplication sharedApplication] openURL:package]) && _openPage)
                 _openPage();
             if (_compact && _later)
                 _later();

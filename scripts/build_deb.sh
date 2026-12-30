@@ -69,6 +69,8 @@ if [[ -n "${SLICE}" ]]; then
 fi
 
 APP="${STAGE}/var/jb/Applications/Yozora.app"
+# an ipa update cannot replace a dpkg bundle, even when appsync is installed
+awk -F': ' '$1 == "Package" { print $2; exit }' "${STAGE}/DEBIAN/control" > "${APP}/.yozora-package"
 # github refuses a file over 100 MiB and the repository serves this package from there: the pictures are recoded smaller, every pixel stays
 if command -v oxipng >/dev/null 2>&1; then
     find "${APP}" -name '*.png' -exec oxipng -q -o6 --zopfli --strip safe {} +

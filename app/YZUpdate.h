@@ -17,6 +17,7 @@ extern NSString *const YZReleasePageAddress;
 + (NSString *)installedVersion;
 + (YZRelease *)cachedRelease;
 + (BOOL)isNewer:(YZRelease *)release;
++ (NSURL *)packageURL;
 /* AppSync takes an app signed by ldid, a phone without it is sent to the release page */
 + (BOOL)canInstallInApp;
 + (BOOL)checking;
