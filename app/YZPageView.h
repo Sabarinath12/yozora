@@ -28,6 +28,7 @@
     float _appliedRasterFactor;
     CGSize _zoomBoundsSize;
     BOOL _pinching;
+    BOOL _reportedScrolling;
     UIView *_zoomHost;
     yozora_input_kind _inputKind;
     YZSceneView *_sceneView;
