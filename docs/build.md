@@ -45,7 +45,7 @@ outputs `build/ios/libyozora.a`, `build/ios/yozora-store`, `build/ipa/Yozora-arm
 
 ```bash
 meow build deb-armv7 deb-arm64
-meow build deb        # build/ipa/Yozora-v2.7.0-stable.deb
+meow build deb        # build/ipa/Yozora-v2.8.0-stable.deb
 ```
 
 the deb is cut from the checked ipa by `scripts/build_deb.sh` (`YOZORA_DEB_IPA`, `YOZORA_DEB_OUT` and `YOZORA_DEB_STAGE` move its paths). the repository uses separate armv7 and arm64 packages because the universal deb exceeds 100 MiB. the package id in `.yozora-package` tells the updater which package to open. the armv7 id is `com.sqmrak.yozora.armv7`, the arm64 and universal id is `com.sqmrak.yozora`.
