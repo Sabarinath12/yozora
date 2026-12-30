@@ -46,7 +46,8 @@ mkdir -p "${STAGE}/var/jb/Applications" "${STAGE}/DEBIAN"
 unzip -q "${IPA}" -d "${STAGE}/unpacked"
 mv "${STAGE}/unpacked/Payload/Yozora.app" "${STAGE}/var/jb/Applications/Yozora.app"
 rm -rf "${STAGE}/unpacked"
-cp "${CONTROL}" "${ROOT}/packaging/DEBIAN/postinst" "${ROOT}/packaging/DEBIAN/postrm" "${STAGE}/DEBIAN/"
+sed "s/@VERSION@/${PKG_VERSION}/g" "${ROOT}/packaging/DEBIAN/postinst" > "${STAGE}/DEBIAN/postinst"
+cp "${CONTROL}" "${ROOT}/packaging/DEBIAN/postrm" "${STAGE}/DEBIAN/"
 if [[ -n "${SLICE}" ]]; then
     # the binary of the ipa must be the slice the package is named for
     ARCHS="$("${YOZORA_TC:?run through meow, which sets YOZORA_TC}/lipo" -archs "${STAGE}/var/jb/Applications/Yozora.app/Yozora")"
