@@ -1,5 +1,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
+import json
+import re
 import os
 from pathlib import Path
 import ssl
@@ -26,7 +28,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         body = b"<title>loaded</title><script>document.title=navigator.userAgent; if(location.pathname==='/custom') fetch('/echo')</script>"
-        if self.path == "/pad":
+        if self.path == "/login":
+            body = b"""<title>waiting</title><body>
+<form><input name=user><input type=password></form>
+<script>document.addEventListener('input', e => {
+    if (e.target.type === 'password') document.title = 'filled';
+});</script>"""
+        elif self.path == "/pad":
             body = b"""<script>
 const pad = navigator.getGamepads()[0];
 document.title = 'pad ' + pad.axes[1] + ' ' + pad.buttons[0].pressed;
@@ -93,6 +101,26 @@ with tempfile.TemporaryDirectory() as directory:
                                   env=dict(environment, **overrides), capture_output=True, text=True, timeout=60)
 
         try:
+            source = (ROOT / "app/YZPasswords.m").read_text()
+
+            def literals(section):
+                return "".join(json.loads(word) for word in re.findall(r'"(?:[^"\\]|\\.)*"', section))
+
+            finder = literals(source.split("YZPasswordFinder =", 1)[1].split("+ (NSString *)captureScript", 1)[0])
+            fill = literals(source.split("fillScriptWithUser:", 1)[1].split('return [NSString stringWithFormat:@"%@', 1)[1].split(', YZPasswordFinder, values]', 1)[0].split('\n', 1)[1])
+            probe = Path(directory) / "fill.js"
+            for expected, setup, title in [
+                (origin, "", "filled"),
+                (first.other, "", "waiting"),
+                (origin, "document.querySelector('input').value = 'other';", "waiting"),
+                (origin, "document.querySelector('input[type=password]').autocomplete = 'new-password';", "waiting"),
+                (origin, "var form = document.querySelector('form'); form.remove(); setTimeout(() => document.body.appendChild(form), 0);", "filled"),
+            ]:
+                values = json.dumps(["tester", "fixture", expected + "/login"])
+                probe.write_text(finder + setup + fill.replace("%@", values))
+                result = run("/login", YOZORA_RENDER_SCRIPT=str(probe))
+                assert result.returncode == 0 and "title " + title in result.stderr, result.stderr
+
             isolated = run("/isolated")
             assert isolated.returncode == 0 and "title isolated true" in isolated.stderr, isolated.stderr
             locks = run("/locks")
