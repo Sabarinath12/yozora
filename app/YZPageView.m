@@ -163,6 +163,8 @@ typedef struct {
 }
 
 - (void)dealloc {
+    if (_core && _reportedScrolling)
+        yozora_core_set_scrolling(_core, 0);
     [_startHandle release];
     [_endHandle release];
     [_menuTarget release];
@@ -176,8 +178,21 @@ typedef struct {
     [super dealloc];
 }
 
+- (void)syncScrollingState {
+    BOOL active = [self active];
+    if (active == _reportedScrolling)
+        return;
+    _reportedScrolling = active;
+    if (_core)
+        yozora_core_set_scrolling(_core, active ? 1 : 0);
+}
+
 - (void)setCore:(yozora_core *)core {
+    if (_core && _reportedScrolling)
+        yozora_core_set_scrolling(_core, 0);
+    _reportedScrolling = NO;
     _core = core;
+    [self syncScrollingState];
     yozora_view_zoom_reset(&_zoom);
     _zoomScrollRemainder = 0;
     [self applyZoom];
@@ -339,6 +354,7 @@ typedef struct {
     _flingRemainder = 0;
     _flingVelocityX = 0;
     _flingRemainderX = 0;
+    [self syncScrollingState];
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
@@ -474,6 +490,7 @@ typedef struct {
     } else {
         _panning = NO;
     }
+    [self syncScrollingState];
 }
 
 - (void)advanceFlingAtTime:(CFTimeInterval)time {
@@ -509,8 +526,10 @@ typedef struct {
             [self syncScrollOffset];
             [_delegate pageViewDidScroll:self];
         }
-        if (![self flinging])
+        if (![self flinging]) {
+            [self syncScrollingState];
             return;
+        }
     }
     float decay = powf(YZFlingDecayPerMillisecond, elapsed * 1000.0f);
     _flingVelocity *= decay;
@@ -568,6 +587,7 @@ typedef struct {
 
 - (void)resetZoom {
     _pinching = NO;
+    [self syncScrollingState];
     yozora_view_zoom_reset(&_zoom);
     _zoomScrollRemainder = 0;
     [self applyZoom];
@@ -668,6 +688,7 @@ typedef struct {
         [self notifyRasterFactor];
         break;
     }
+    [self syncScrollingState];
 }
 
 - (void)tap:(UITapGestureRecognizer *)gesture {
